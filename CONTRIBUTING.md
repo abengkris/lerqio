@@ -31,6 +31,15 @@ Every behaviour change needs a test:
 Fixtures in `tests/fixtures/` are copied from the MIT-licensed reference
 implementation and must not be edited to make a test pass; fix the parser.
 
+## Brand assets
+
+Logo, icon, and social sources live in `assets/brand/`. Read
+[`BRAND_GUIDELINES.md`](BRAND_GUIDELINES.md) first. Do not hand-edit generated
+SVG/PNG files or the runtime copies in `web/`; change
+`assets/brand/build/generate-assets.py` and run it from the repository root.
+Regeneration needs `fonttools`, `pillow`, `rsvg-convert`, and Lato; the app
+itself still needs none of these.
+
 ## Pull requests
 
 - One concern per PR; describe what changed and why.

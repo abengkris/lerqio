@@ -6,7 +6,8 @@ Guidance for coding agents working on lerqio.
 
 lerqio is a local-first screenplay editor for Fountain files. It is a Python
 stdlib HTTP server (`app.py`) plus a vanilla HTML/CSS/JS UI (`web/`). No
-third-party dependencies, no build step, no database.
+third-party dependencies, no build step, no database. Brand source assets live
+in `assets/brand/`; the runtime icons in `web/` are generated copies.
 
 ## Architecture rules
 
@@ -30,6 +31,7 @@ python3 app.py                                  # local, ~/.lerqio
 python3 app.py --workspace /path/to/workspace   # override workspace
 python3 app.py --host 0.0.0.0                   # LAN + token
 python3 -m unittest discover tests              # full test suite
+python3 assets/brand/build/generate-assets.py   # regenerate brand assets (optional)
 ```
 
 ## Security boundaries
@@ -55,6 +57,9 @@ python3 -m unittest discover tests              # full test suite
 
 - The service worker is not registered on loopback; bump `CACHE` in
   `web/sw.js` only when cutting a release, not per change.
+- Edit brand artwork in `assets/brand/build/generate-assets.py`, never the
+  generated SVG/PNG copies in `web/`. Run the generator after brand changes.
+  Read `BRAND_GUIDELINES.md` before changing colors, geometry, or usage.
 - Mobile-specific show/hide rules in `web/style.css` target the
   `sec-outline`, `sec-scenes`, `sec-stats`, `sec-checks` classes, not
   `:nth-child`, so adding a panel does not shift them.
@@ -72,7 +77,9 @@ python3 -m unittest discover tests              # full test suite
 - Offline editing/sync (service worker caches the shell only).
 - Cloud, accounts, collaboration, AI features.
 - WYSIWYG editing or a client-side parser.
-- New dependencies (stdlib is a hard constraint for the core).
+- New dependencies (stdlib is a hard constraint for the core). Optional brand
+  regeneration tooling (`fonttools`, `pillow`, `rsvg-convert`) is used only by
+  `assets/brand/build/generate-assets.py` and is never imported by the app.
 - Import of `.fdx` (export only).
 
 ## Attribution

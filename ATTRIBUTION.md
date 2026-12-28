@@ -50,3 +50,13 @@ SOFTWARE.
 
 - https://fountain.io — the format itself is not copyrighted; the reference
   implementation above is the basis for lerqio's parser.
+
+## Brand wordmark typeface
+
+- Font: Instrument Serif Regular — https://github.com/Instrument/instrument-serif
+- Authors: The Instrument Serif Project Authors
+- License: SIL Open Font License 1.1 (full text in
+  `assets/brand/build/fonts/InstrumentSerif-OFL.txt`)
+- Used in: the outlined `lerqio` wordmark in `assets/brand/logo/*.svg`. The
+  font file is kept only so the outlines can be regenerated and is not served
+  by the application.
