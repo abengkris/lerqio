@@ -194,6 +194,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static("manifest.json", "application/manifest+json")
         if path == "/sw.js":
             return self._static("sw.js", "text/javascript; charset=utf-8")
+        if path in ("/favicon.ico", "/apple-touch-icon.png"):
+            return self._static(path[1:])
         if path.startswith("/api/projects"):
             return self._api_get_projects(root, path, query)
         if path.startswith("/static/"):

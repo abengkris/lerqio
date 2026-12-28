@@ -12,6 +12,7 @@ lerqio/
   fdx.py            Final Draft XML export
   projects.py       Workspace, projects, notes, history snapshots
   web/              Browser UI (vanilla HTML/CSS/JS, installable PWA)
+  assets/brand/     Logo, icon, and social assets + regeneration script
   tests/            unittest suite (stdlib only)
   docs/             Format support and export notes
 ```
@@ -68,21 +69,32 @@ Notes are free-form Markdown files. The four category folders are fixed; any
 additional `.md` file you drop in a folder shows up in the Notes dialog.
 Missing files read as empty and are created on first save.
 
+## Brand
+
+The official logo, icon set, and social images live in `assets/brand/`.
+[`BRAND_GUIDELINES.md`](BRAND_GUIDELINES.md) covers usage, clear space, color,
+and typography. The running app has no build step: browser icons and manifest
+icons are served from `web/` and kept in sync by
+`python3 assets/brand/build/generate-assets.py` (regeneration only; the app
+itself stays Python stdlib only).
+
 ## Tests
 
 ```bash
 python3 -m unittest discover tests
 ```
 
-84 tests cover the parser (against the reference implementation's fixtures),
+86 tests cover the parser (against the reference implementation's fixtures),
 pagination, HTML rendering, FDX export, outline extraction, note storage,
-project storage, the HTTP API, and the LAN token gate.
+project storage, the HTTP API, the LAN token gate, and served brand assets.
 
 ## Docs
 
 - [`docs/fountain-support.md`](docs/fountain-support.md) — syntax supported
 - [`docs/export.md`](docs/export.md) — export formats and pagination rules
 - [`DESIGN.md`](DESIGN.md) — product and UI design decisions
+- [`BRAND_GUIDELINES.md`](BRAND_GUIDELINES.md) — logo, color, icon, and usage
+  rules
 - [`AGENTS.md`](AGENTS.md) — contributor/agent guidelines
 
 ## License

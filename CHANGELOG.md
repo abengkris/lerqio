@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Official brand identity: geometric Scene Mark (screenplay page + play
+  triangle), outlined Instrument Serif wordmark, horizontal/stacked/symbol
+  lockups, monochrome and reversed variants, favicon/ICO, PWA and Apple touch
+  icons, social previews, and `BRAND_GUIDELINES.md`.
+- Browser favicon, Apple touch icon, PWA manifest icons, and metadata now use
+  the new brand assets. `CACHE` remains `v1`.
 - Notes: per-project `bible`, `characters`, `world`, and `research` notes stored
   as plain Markdown under `notes/<category>/`, edited in a Notes dialog with
   autosave.

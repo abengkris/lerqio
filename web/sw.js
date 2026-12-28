@@ -2,7 +2,11 @@
    a future phase). Network-first for navigation so updates are picked up. */
 
 const CACHE = 'lerqio-shell-v1';
-const SHELL = ['/', '/static/style.css', '/static/app.js', '/manifest.json', '/static/icon.svg'];
+const SHELL = [
+  '/', '/static/style.css', '/static/app.js', '/manifest.json',
+  '/static/icon.svg', '/static/icon-192.png', '/static/icon-512.png',
+  '/static/favicon.svg', '/favicon.ico', '/static/apple-touch-icon.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));

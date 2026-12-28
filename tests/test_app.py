@@ -5,6 +5,7 @@ Starts a real server on an ephemeral port with a temporary workspace.
 
 import http.client
 import json
+import struct
 import tempfile
 import threading
 import unittest
@@ -53,14 +54,42 @@ class ApiTests(ServerTestBase):
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
         self.assertIn(b"lerqio", data)
+        self.assertIn(b'href="/static/favicon.svg"', data)
+        self.assertIn(b'href="/static/apple-touch-icon.png"', data)
 
     def test_static_assets(self):
         for path, needle in (("/static/style.css", b"--ink"),
                              ("/static/app.js", b"lerqio"),
-                             ("/manifest.json", b"lerqio")):
+                             ("/manifest.json", b"lerqio"),
+                             ("/static/favicon.svg", b"<svg"),
+                             ("/favicon.ico", b"\x00\x00\x01\x00"),
+                             ("/apple-touch-icon.png", b"\x89PNG")):
             status, _, data = self.request("GET", path)
             self.assertEqual(status, 200, path)
             self.assertIn(needle, data, path)
+
+    def test_manifest_icons_resolve_with_expected_sizes(self):
+        status, _, data = self.request("GET", "/manifest.json")
+        self.assertEqual(status, 200)
+        manifest = json.loads(data.decode("utf-8"))
+        self.assertTrue(manifest["icons"])
+        for icon in manifest["icons"]:
+            status, ctype, body = self.request("GET", icon["src"])
+            self.assertEqual(status, 200, icon["src"])
+            self.assertIn(icon["type"], ctype, icon["src"])
+            if icon["type"] == "image/png":
+                width, height = struct.unpack(">II", body[16:24])
+                self.assertEqual("%dx%d" % (width, height), icon["sizes"])
+
+    def test_png_icons_have_expected_dimensions(self):
+        for path, size in (("/static/icon-192.png", 192),
+                           ("/static/icon-512.png", 512),
+                           ("/static/apple-touch-icon.png", 180)):
+            status, ctype, body = self.request("GET", path)
+            self.assertEqual(status, 200, path)
+            self.assertEqual(ctype, "image/png", path)
+            width, height = struct.unpack(">II", body[16:24])
+            self.assertEqual((width, height), (size, size), path)
 
     def test_static_path_traversal_blocked(self):
         status, _, _ = self.request("GET", "/static/../app.py")
