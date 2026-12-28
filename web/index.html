@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4f1ea">
+<title>lerqio — screenplay editor</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23241f1a'/%3E%3Cpath d='M9 8h4v13h7v3H9z' fill='%23f4f1ea'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<a class="skip-link" href="#editor">Skip to editor</a>
+
+<header class="topbar">
+  <button id="menu-btn" class="icon-btn" type="button" aria-label="Projects" aria-controls="projects-panel" aria-expanded="false">☰</button>
+  <div class="brand" aria-hidden="true">lerqio</div>
+  <div class="topbar-title">
+    <label class="sr-only" for="project-title">Project</label>
+    <input id="project-title" type="text" readonly tabindex="-1" value="No project">
+  </div>
+  <span id="save-status" class="save-status" role="status" aria-live="polite"></span>
+  <div class="topbar-actions">
+    <button id="save-btn" class="btn" type="button" title="Save (Ctrl+S)">Save</button>
+    <div class="menu-wrap">
+      <button id="export-btn" class="btn" type="button" aria-haspopup="true" aria-expanded="false">Export</button>
+      <div id="export-menu" class="menu" hidden>
+        <a id="export-html" href="#" download>HTML (print-ready)</a>
+        <a id="export-fdx" href="#" download>Final Draft (.fdx)</a>
+        <a id="export-fountain" href="#" download>Fountain (.fountain)</a>
+      </div>
+    </div>
+    <button id="history-btn" class="btn" type="button" aria-label="History"><span class="btn-icon" aria-hidden="true">⟲</span><span class="btn-label">History</span></button>
+    <button id="notes-btn" class="btn" type="button">Notes</button>
+  </div>
+</header>
+
+<div class="app" id="app" data-tab="editor">
+  <aside id="projects-panel" class="projects-panel" aria-label="Projects">
+    <div class="panel-head">
+      <h2>Projects</h2>
+      <button id="new-project-btn" class="btn primary" type="button">New</button>
+    </div>
+    <ul id="project-list" class="project-list"></ul>
+    <p id="projects-empty" class="empty" hidden>No projects yet. Create one to start writing.</p>
+    <div class="panel-foot">
+      <button id="rename-project-btn" class="btn" type="button" disabled>Rename</button>
+      <button id="delete-project-btn" class="btn danger" type="button" disabled>Delete</button>
+    </div>
+  </aside>
+
+  <main class="workspace" id="workspace">
+    <section class="editor-pane" id="editor-pane" aria-label="Editor">
+      <div class="format-toolbar" role="toolbar" aria-label="Fountain formatting">
+        <button type="button" data-insert="scene" class="chip">Scene</button>
+        <button type="button" data-insert="character" class="chip">Character</button>
+        <button type="button" data-insert="parenthetical" class="chip">Parenthetical</button>
+        <button type="button" data-insert="transition" class="chip">Transition</button>
+        <button type="button" data-insert="bold" class="chip"><b>B</b></button>
+        <button type="button" data-insert="italic" class="chip"><i>I</i></button>
+      </div>
+      <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off"
+        aria-label="Screenplay source" placeholder="Title: My Film&#10;Author: Your Name&#10;&#10;FADE IN:&#10;&#10;INT. ROOM - DAY&#10;&#10;Action."></textarea>
+    </section>
+
+    <section class="preview-pane" id="preview-pane" aria-label="Preview">
+      <div id="preview" class="preview"></div>
+    </section>
+
+    <aside class="info-pane" id="info-pane" aria-label="Outline, scenes and statistics">
+      <div class="info-section sec-outline">
+        <h3>Outline</h3>
+        <ol id="outline-list" class="outline-list"></ol>
+        <p id="outline-empty" class="empty" hidden>No outline yet. Add # Act One or = synopsis lines.</p>
+      </div>
+      <div class="info-section sec-scenes">
+        <h3>Scenes <span id="scene-count" class="badge">0</span></h3>
+        <ol id="scene-list" class="scene-list"></ol>
+      </div>
+      <div class="info-section sec-stats">
+        <h3>Statistics</h3>
+        <dl id="stats" class="stats"></dl>
+      </div>
+      <div class="info-section sec-checks">
+        <h3>Checks <span id="finding-count" class="badge">0</span></h3>
+        <ul id="finding-list" class="finding-list"></ul>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<nav class="mobile-tabs" aria-label="Sections">
+  <button type="button" data-tab="editor" class="tab active">Write</button>
+  <button type="button" data-tab="preview" class="tab">Preview</button>
+  <button type="button" data-tab="scenes" class="tab">Scenes</button>
+  <button type="button" data-tab="info" class="tab">Info</button>
+</nav>
+
+<dialog id="new-project-dialog" class="dialog">
+  <form method="dialog" id="new-project-form">
+    <h2>New screenplay</h2>
+    <label for="new-title">Title</label>
+    <input id="new-title" name="title" type="text" required maxlength="200" autocomplete="off">
+    <label for="new-author">Author</label>
+    <input id="new-author" name="author" type="text" maxlength="200" autocomplete="off">
+    <div class="dialog-actions">
+      <button type="button" id="cancel-new" class="btn">Cancel</button>
+      <button type="submit" class="btn primary">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="history-dialog" class="dialog">
+  <div class="dialog-head">
+    <h2>History</h2>
+    <button type="button" id="close-history" class="icon-btn" aria-label="Close">✕</button>
+  </div>
+  <ul id="history-list" class="history-list"></ul>
+  <p id="history-empty" class="empty" hidden>No snapshots yet. Press Save to create one.</p>
+  <div id="history-preview" class="history-preview" hidden></div>
+</dialog>
+
+<dialog id="notes-dialog" class="dialog notes-dialog">
+  <div class="dialog-head">
+    <h2>Notes</h2>
+    <button type="button" id="close-notes" class="icon-btn" aria-label="Close">✕</button>
+  </div>
+  <div class="notes-body">
+    <nav id="notes-list" class="notes-list" aria-label="Note categories"></nav>
+    <div class="notes-editor">
+      <label class="sr-only" for="note-text">Note text</label>
+      <textarea id="note-text" spellcheck="true" disabled placeholder="Write notes in plain text. Markdown is kept as-is."></textarea>
+      <p id="note-status" class="note-status" role="status" aria-live="polite"></p>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="rename-dialog" class="dialog">
+  <form method="dialog" id="rename-form">
+    <h2>Rename project</h2>
+    <label for="rename-title">Title</label>
+    <input id="rename-title" name="title" type="text" required maxlength="200" autocomplete="off">
+    <div class="dialog-actions">
+      <button type="button" id="cancel-rename" class="btn">Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="delete-dialog" class="dialog">
+  <h2>Delete project</h2>
+  <p id="delete-message" class="dialog-text"></p>
+  <div class="dialog-actions">
+    <button type="button" id="cancel-delete" class="btn">Cancel</button>
+    <button type="button" id="confirm-delete" class="btn danger">Delete</button>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

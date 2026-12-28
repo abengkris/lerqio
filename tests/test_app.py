@@ -1,0 +1,390 @@
+"""HTTP API tests for app.py.
+
+Starts a real server on an ephemeral port with a temporary workspace.
+"""
+
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+import app
+import projects
+
+
+class ServerTestBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.workspace = Path(self.tmp.name)
+        self.server = app.make_server(self.workspace, "127.0.0.1", 0)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+        self.tmp.cleanup()
+
+    def request(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        hdrs = dict(headers or {})
+        payload = None
+        if body is not None:
+            payload = json.dumps(body).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/json")
+        conn.request(method, path, body=payload, headers=hdrs)
+        res = conn.getresponse()
+        data = res.read()
+        conn.close()
+        return res.status, res.getheader("Content-Type"), data
+
+    def json_request(self, method, path, body=None, headers=None):
+        status, _, data = self.request(method, path, body, headers)
+        return status, json.loads(data.decode("utf-8"))
+
+
+class ApiTests(ServerTestBase):
+    def test_index_served(self):
+        status, ctype, data = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", ctype)
+        self.assertIn(b"lerqio", data)
+
+    def test_static_assets(self):
+        for path, needle in (("/static/style.css", b"--ink"),
+                             ("/static/app.js", b"lerqio"),
+                             ("/manifest.json", b"lerqio")):
+            status, _, data = self.request("GET", path)
+            self.assertEqual(status, 200, path)
+            self.assertIn(needle, data, path)
+
+    def test_static_path_traversal_blocked(self):
+        status, _, _ = self.request("GET", "/static/../app.py")
+        self.assertEqual(status, 404)
+
+    def test_projects_list_empty(self):
+        status, data = self.json_request("GET", "/api/projects")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["projects"], [])
+
+    def test_create_load_render(self):
+        status, created = self.json_request(
+            "POST", "/api/projects", {"title": "My Film", "author": "Jane"})
+        self.assertEqual(status, 201)
+        slug = created["slug"]
+        self.assertEqual(slug, "my-film")
+        self.assertEqual(created["title"], "My Film")
+
+        status, loaded = self.json_request("GET", "/api/projects/%s" % slug)
+        self.assertEqual(status, 200)
+        self.assertIn("INT. LOCATION - DAY", loaded["script"])
+
+        status, rendered = self.json_request("GET", "/api/projects/%s/render" % slug)
+        self.assertEqual(status, 200)
+        self.assertIn("scene-heading", rendered["html"])
+        self.assertEqual(rendered["stats"]["scene_count"], 1)
+
+    def test_duplicate_title_gets_unique_slug(self):
+        self.json_request("POST", "/api/projects", {"title": "Same"})
+        _, second = self.json_request("POST", "/api/projects", {"title": "Same"})
+        self.assertEqual(second["slug"], "same-2")
+
+    def test_create_requires_title(self):
+        status, data = self.json_request("POST", "/api/projects", {"title": "  "})
+        self.assertEqual(status, 400)
+        self.assertIn("error", data)
+
+    def test_save_script_creates_snapshot(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Draft"})
+        slug = created["slug"]
+        status, result = self.json_request(
+            "PUT", "/api/projects/%s/script" % slug,
+            {"script": "INT. NEW - DAY\n\nChanged.\n"})
+        self.assertEqual(status, 200)
+        self.assertTrue(result["saved"])
+
+        _, history = self.json_request("GET", "/api/projects/%s/history" % slug)
+        self.assertEqual(len(history["history"]), 1)
+
+        _, project = self.json_request("GET", "/api/projects/%s" % slug)
+        self.assertEqual(project["script"], "INT. NEW - DAY\n\nChanged.\n")
+
+    def test_notes_bootstrap_and_save(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Notes"})
+        slug = created["slug"]
+
+        status, data = self.json_request("GET", "/api/projects/%s/notes" % slug)
+        self.assertEqual(status, 200)
+        names = [cat["name"] for cat in data["categories"]]
+        self.assertEqual(names, list(projects.NOTE_CATEGORIES))
+        for cat in data["categories"]:
+            self.assertEqual(cat["entries"][0]["name"], projects.DEFAULT_NOTE)
+            self.assertEqual(cat["entries"][0]["updated"], "")
+
+        status, note = self.json_request(
+            "GET", "/api/projects/%s/notes/characters/overview" % slug)
+        self.assertEqual(status, 200)
+        self.assertEqual(note["text"], "")
+
+        status, result = self.json_request(
+            "PUT", "/api/projects/%s/notes/characters/overview" % slug,
+            {"text": "Maya - protagonist.\n"})
+        self.assertEqual(status, 200)
+        self.assertTrue(result["saved"])
+
+        status, note = self.json_request(
+            "GET", "/api/projects/%s/notes/characters/overview" % slug)
+        self.assertEqual(status, 200)
+        self.assertEqual(note["text"], "Maya - protagonist.\n")
+
+        _, data = self.json_request("GET", "/api/projects/%s/notes" % slug)
+        entries = data["categories"][1]["entries"]
+        self.assertEqual(entries[0]["name"], "overview")
+        self.assertGreater(entries[0]["size"], 0)
+
+    def test_note_unknown_category(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Cat"})
+        slug = created["slug"]
+        status, data = self.json_request(
+            "GET", "/api/projects/%s/notes/outline/overview" % slug)
+        self.assertEqual(status, 400)
+        self.assertIn("error", data)
+
+    def test_note_bad_name_rejected(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Bad"})
+        slug = created["slug"]
+        status, _ = self.json_request(
+            "GET", "/api/projects/%s/notes/characters/.." % slug)
+        self.assertEqual(status, 400)
+
+    def test_note_too_large(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Big"})
+        slug = created["slug"]
+        status, _ = self.json_request(
+            "PUT", "/api/projects/%s/notes/world/overview" % slug,
+            {"text": "x" * (projects.MAX_NOTE_BYTES + 1)})
+        self.assertEqual(status, 413)
+
+    def test_render_includes_outline(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Struct"})
+        slug = created["slug"]
+        status, data = self.json_request(
+            "POST", "/api/projects/%s/render" % slug,
+            {"script": "# Act One\n\n= Maya finds the letter.\n"})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["stats"]["outline"][0]["type"], "section")
+        self.assertEqual(data["stats"]["outline"][1]["type"], "synopsis")
+
+    def test_render_accepts_unsaved_script(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Live"})
+        slug = created["slug"]
+        status, data = self.json_request(
+            "POST", "/api/projects/%s/render" % slug,
+            {"script": "INT. A - DAY\n\nOne.\n\nINT. B - NIGHT\n\nTwo.\n"})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["stats"]["scene_count"], 2)
+        self.assertIn("INT. B - NIGHT", data["html"])
+
+    def test_restore_snapshot(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Restore"})
+        slug = created["slug"]
+        original = created["script"]
+        self.json_request("PUT", "/api/projects/%s/script" % slug,
+                          {"script": "INT. CHANGED - DAY\n\nChanged.\n"})
+        _, history = self.json_request("GET", "/api/projects/%s/history" % slug)
+        snapshot_id = history["history"][0]["id"]
+        status, _ = self.json_request(
+            "POST", "/api/projects/%s/restore" % slug, {"id": snapshot_id})
+        self.assertEqual(status, 200)
+        _, project = self.json_request("GET", "/api/projects/%s" % slug)
+        self.assertEqual(project["script"], original)
+
+    def test_export_formats(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Export"})
+        slug = created["slug"]
+        self.json_request("PUT", "/api/projects/%s/script" % slug,
+                          {"script": "INT. ROOM - DAY #1#\n\nAction.\n\n"
+                                     "ADAM\nHello.\n\nEVE ^\nHi.\n\nADAM ^\nHey.\n"})
+
+        status, ctype, data = self.request(
+            "GET", "/api/projects/%s/export?format=fountain" % slug)
+        self.assertEqual(status, 200)
+        self.assertIn("text/plain", ctype)
+        self.assertIn(b"INT. ROOM - DAY", data)
+
+        status, ctype, data = self.request(
+            "GET", "/api/projects/%s/export?format=html" % slug)
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", ctype)
+        self.assertIn(b"<!DOCTYPE html>", data)
+
+        status, ctype, data = self.request(
+            "GET", "/api/projects/%s/export?format=fdx" % slug)
+        self.assertEqual(status, 200)
+        self.assertIn("application/xml", ctype)
+        self.assertIn(b"<FinalDraft", data)
+        self.assertIn(b"DualDialogue", data)
+
+        status, _, _ = self.request(
+            "GET", "/api/projects/%s/export?format=bogus" % slug)
+        self.assertEqual(status, 400)
+
+    def test_delete_project_moves_to_trash(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Gone"})
+        slug = created["slug"]
+        projects.save_note(self.workspace, slug, "world", "overview", "Rain.")
+        status, data = self.json_request("DELETE", "/api/projects/%s" % slug)
+        self.assertEqual(status, 200)
+        self.assertTrue(data["deleted"])
+        status, _ = self.json_request("GET", "/api/projects/%s" % slug)
+        self.assertEqual(status, 404)
+        trashed = list((self.workspace / projects.TRASH_DIR).iterdir())
+        self.assertEqual(len(trashed), 1)
+        self.assertTrue(trashed[0].name.startswith(slug + "-"))
+        for name in ("project.json", "script.fountain", "notes", "history"):
+            self.assertTrue((trashed[0] / name).exists(), name)
+
+    def test_update_meta(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Old"})
+        slug = created["slug"]
+        status, meta = self.json_request(
+            "PUT", "/api/projects/%s/meta" % slug,
+            {"title": "New", "author": "Jane", "target_minutes": 90,
+             "bogus": "ignored"})
+        self.assertEqual(status, 200)
+        self.assertEqual(meta["title"], "New")
+        self.assertEqual(meta["author"], "Jane")
+        self.assertEqual(meta["target_minutes"], 90)
+        self.assertNotIn("bogus", meta)
+        _, loaded = self.json_request("GET", "/api/projects/%s" % slug)
+        self.assertEqual(loaded["title"], "New")
+        self.assertEqual(loaded["slug"], slug)
+
+    def test_update_meta_validation(self):
+        _, created = self.json_request("POST", "/api/projects", {"title": "Check"})
+        slug = created["slug"]
+        for body, expected in (({"title": "  "}, 400),
+                               ({"target_minutes": "abc"}, 400)):
+            status, _ = self.json_request(
+                "PUT", "/api/projects/%s/meta" % slug, body)
+            self.assertEqual(status, expected, body)
+        status, _ = self.json_request(
+            "PUT", "/api/projects/nope/meta", {"title": "X"})
+        self.assertEqual(status, 404)
+
+    def test_bad_json_body(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", "/api/projects", body=b"{not json",
+                     headers={"Content-Type": "application/json"})
+        res = conn.getresponse()
+        self.assertEqual(res.status, 400)
+        res.read()
+        conn.close()
+
+    def test_invalid_slug_rejected(self):
+        status, _ = self.json_request("GET", "/api/projects/BAD_SLUG")
+        self.assertEqual(status, 400)
+        status, _ = self.json_request("GET", "/api/projects/..%2Fetc")
+        self.assertIn(status, (400, 404))
+
+
+class AuthTests(unittest.TestCase):
+    """Non-loopback access requires the token issued with --host."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.workspace = Path(self.tmp.name)
+        self.ctx = app.AppContext(self.workspace, token="secret-token",
+                                  allow_remote=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_loopback_allowed_without_token(self):
+        handler = object.__new__(app.Handler)
+        handler.server = type("S", (), {"ctx": self.ctx})()
+        handler.client_address = ("127.0.0.1", 1234)
+        handler.headers = {}
+        self.assertTrue(handler._authorised())
+
+    def test_remote_rejected_without_token(self):
+        handler = object.__new__(app.Handler)
+        handler.server = type("S", (), {"ctx": self.ctx})()
+        handler.client_address = ("192.168.1.50", 1234)
+        handler.headers = {}
+        self.assertFalse(handler._authorised())
+
+    def test_remote_allowed_with_bearer(self):
+        handler = object.__new__(app.Handler)
+        handler.server = type("S", (), {"ctx": self.ctx})()
+        handler.client_address = ("192.168.1.50", 1234)
+        handler.headers = {"Authorization": "Bearer secret-token"}
+        self.assertTrue(handler._authorised())
+
+    def test_remote_allowed_with_cookie(self):
+        handler = object.__new__(app.Handler)
+        handler.server = type("S", (), {"ctx": self.ctx})()
+        handler.client_address = ("192.168.1.50", 1234)
+        handler.headers = {"Cookie": "lerqio_token=secret-token"}
+        self.assertTrue(handler._authorised())
+
+
+class ProjectStorageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_slugify(self):
+        self.assertEqual(projects.slugify("My Film!"), "my-film")
+        self.assertEqual(projects.slugify("  "), "untitled")
+
+    def test_validate_slug(self):
+        for bad in ("", "../x", "a/b", "UPPER", "-start", "a" * 80):
+            with self.assertRaises(projects.ProjectError):
+                projects.validate_slug(bad)
+
+    def test_history_capped(self):
+        project = projects.create_project(self.root, "Cap")
+        slug = project["slug"]
+        for i in range(projects.MAX_SNAPSHOTS + 5):
+            projects.save_script(self.root, slug, "Action %d.\n" % i)
+        self.assertEqual(len(projects.list_history(self.root, slug)),
+                         projects.MAX_SNAPSHOTS)
+
+    def test_snapshot_id_validation(self):
+        project = projects.create_project(self.root, "Ids")
+        with self.assertRaises(projects.ProjectError):
+            projects.read_snapshot(self.root, project["slug"], "../../x")
+
+    def test_note_path_validation(self):
+        project = projects.create_project(self.root, "NotePaths")
+        slug = project["slug"]
+        for category, entry in (("outline", "overview"),
+                                ("characters", "../x"),
+                                ("characters", "UPPER")):
+            with self.assertRaises(projects.ProjectError):
+                projects.save_note(self.root, slug, category, entry, "x")
+
+    def test_reserved_trash_slug_avoided(self):
+        project = projects.create_project(self.root, "Trash")
+        self.assertEqual(project["slug"], "trash-2")
+        self.assertEqual(projects.list_projects(self.root)[0]["slug"], "trash-2")
+
+    def test_note_stays_inside_notes_folder(self):
+        project = projects.create_project(self.root, "NoteDir")
+        slug = project["slug"]
+        projects.save_note(self.root, slug, "bible", "overview", "Hello.")
+        path = self.root / slug / projects.NOTES_DIR / "bible" / "overview.md"
+        self.assertTrue(path.is_file())
+        self.assertEqual(path.read_text(encoding="utf-8"), "Hello.")
+
+
+if __name__ == "__main__":
+    unittest.main()

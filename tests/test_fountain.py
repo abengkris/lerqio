@@ -1,0 +1,333 @@
+"""Parser, paginator and renderer tests for fountain.py.
+
+Fixture files under tests/fixtures/ come from the MIT-licensed reference
+implementation (nyousefi/Fountain) and are used to verify ported behaviour.
+"""
+
+import unittest
+from pathlib import Path
+
+import fountain
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def load(name):
+    return (FIXTURES / ("%s.fountain" % name)).read_text(encoding="utf-8")
+
+
+def types(name):
+    return [e.type for e in fountain.parse(load(name)).elements]
+
+
+class TitlePageTests(unittest.TestCase):
+    def test_simple_title_page(self):
+        s = fountain.parse(load("Simple"))
+        self.assertEqual(s.title_page["title"], ["A Simple Script"])
+        self.assertEqual(s.title_page["authors"], ["Nima Yousefi"])
+        self.assertEqual(s.title_page["draft date"], ["2/1/2012"])
+
+    def test_body_without_title_page(self):
+        s = fountain.parse("FADE IN:\n\nINT. ROOM - DAY\n")
+        self.assertEqual(s.title_page, {})
+
+    def test_multiline_title_page_value(self):
+        src = "Title:\n  My Film\nAuthor: Jane\n\nINT. ROOM - DAY\n"
+        s = fountain.parse(src)
+        self.assertEqual(s.title_page["title"], ["My Film"])
+        self.assertEqual(s.title_page["authors"], ["Jane"])
+
+
+class ElementTests(unittest.TestCase):
+    def test_simple_sequence(self):
+        t = types("Simple")
+        self.assertEqual(t[0], "Action")            # FADE IN:
+        self.assertEqual(t[1], "Scene Heading")
+        self.assertEqual(t[2], "Action")
+        self.assertEqual(t[3], "Character")
+        self.assertEqual(t[4], "Parenthetical")
+        self.assertEqual(t[5], "Dialogue")
+        self.assertIn("Page Break", t)
+        self.assertIn("Transition", t)
+        self.assertIn("Comment", t)
+        self.assertIn("Synopsis", t)
+        self.assertIn("Boneyard", t)
+        self.assertIn("Section Heading", t)
+
+    def test_forced_scene_heading(self):
+        s = fountain.parse(load("Simple"))
+        forced = [e for e in s.elements if e.type == "Scene Heading"
+                  and e.text == "FORCED SCENE HEADING"]
+        self.assertEqual(len(forced), 1)
+
+    def test_centered_text(self):
+        s = fountain.parse(load("CenteredText"))
+        self.assertEqual([e.type for e in s.elements],
+                         ["Action", "Transition", "Action", "Action"])
+        self.assertTrue(s.elements[0].centered)
+        self.assertEqual(s.elements[0].text, "Centered")
+        self.assertFalse(s.elements[1].centered)
+        self.assertEqual(s.elements[1].text, "Not centered")
+
+    def test_dialogue_cues(self):
+        s = fountain.parse(load("Dialogue"))
+        chars = [e for e in s.elements if e.type == "Character"]
+        self.assertEqual(len(chars), 13)
+        self.assertEqual(chars[0].text, "ADAM")
+        self.assertEqual(chars[1].text, "EVE (O.S.)")
+        self.assertEqual(chars[4].text, "EVE (cont'd)")
+        self.assertEqual(chars[9].text, "R2D2")
+        self.assertEqual(chars[10].text, "23 (O.S.)")
+
+    def test_dual_dialogue(self):
+        s = fountain.parse(load("DualDialogue"))
+        self.assertEqual([e.type for e in s.elements],
+                         ["Character", "Dialogue", "Character", "Dialogue"])
+        self.assertTrue(s.elements[0].dual)
+        self.assertTrue(s.elements[2].dual)
+        self.assertEqual(s.elements[2].text, "EVE")
+
+    def test_parenthetical_and_multiline_dialogue(self):
+        s = fountain.parse(load("Dialogue"))
+        self.assertIn("(nervous)", [e.text for e in s.elements
+                                    if e.type == "Parenthetical"])
+        long = [e for e in s.elements
+                if e.type == "Dialogue" and e.text.startswith("That's great")]
+        self.assertEqual(len(long), 1)
+        self.assertIn("\n", long[0].text)
+
+    def test_forced_elements(self):
+        s = fountain.parse(load("ForcedElements"))
+        self.assertEqual(s.elements[0].type, "Action")
+        self.assertEqual(s.elements[0].text, "!BANG\nBANG\nBANG")
+        self.assertEqual(s.elements[1].type, "Character")
+        self.assertEqual(s.elements[1].text, "@McDUCK")
+        self.assertEqual([e.type for e in s.elements[4:]],
+                         ["Lyrics", "Lyrics"])
+
+    def test_scene_headers(self):
+        t = types("SceneHeaders")
+        # All standard variants are scene headings.
+        for i in range(14):
+            self.assertEqual(t[i], "Scene Heading", "index %d" % i)
+        self.assertEqual(t[14], "Scene Heading")    # forced .KITCHEN
+        self.assertEqual(t[15], "Action")           # ... not a header
+        self.assertEqual(t[16], "Action")           # unseparated lines merge
+        self.assertEqual(t[17], "Action")           # ESTABLISHING
+        self.assertEqual(t[18], "Scene Heading")    # lowercase
+
+    def test_scene_numbers(self):
+        s = fountain.parse(load("SceneNumbers"))
+        nums = [e.scene_number for e in s.elements]
+        self.assertEqual(nums, ["1", "1A", "1a", "A1", "I-1-A", "1.", "110A"])
+        self.assertEqual(s.elements[0].text, "INT. HOUSE - DAY")
+
+    def test_transitions(self):
+        t = types("Transitions")
+        self.assertEqual(t[0], "Transition")   # CUT TO:
+        self.assertEqual(t[1], "Transition")   # SMASH CUT TO:
+        self.assertEqual(t[2], "Transition")   # FADE TO BLACK.
+        self.assertEqual(t[3], "Transition")   # > forced
+        self.assertEqual(t[4], "Action")       # trailing spaces: not a transition
+        self.assertEqual(t[5], "Transition")
+        self.assertEqual(t[6], "Transition")
+
+    def test_notes(self):
+        s = fountain.parse(load("Notes"))
+        self.assertEqual(s.elements[1].type, "Comment")
+        self.assertEqual(s.elements[1].text, "A note.")
+        # A multi-line [[...]] block is not a single-line note; it stays action.
+        self.assertEqual(s.elements[2].type, "Action")
+
+    def test_boneyard(self):
+        s = fountain.parse(load("Boneyard"))
+        self.assertEqual([e.type for e in s.elements].count("Boneyard"), 2)
+        self.assertEqual(s.elements[1].text.strip(), "This is an inline Boneyard.")
+
+    def test_page_breaks(self):
+        s = fountain.parse(load("PageBreaks"))
+        self.assertEqual([e.type for e in s.elements],
+                         ["Action", "Page Break", "Action", "Page Break", "Action"])
+
+    def test_sections(self):
+        s = fountain.parse(load("SectionHeaders"))
+        depths = [e.section_depth for e in s.elements]
+        self.assertEqual(depths, [1, 1, 1, 1, 1, 2, 3])
+        self.assertEqual(s.elements[0].text.strip(), "Act One")
+
+    def test_synopses(self):
+        s = fountain.parse(load("Synopses"))
+        syn = [e.text.strip() for e in s.elements if e.type == "Synopsis"]
+        self.assertEqual(syn, ["This is the first act.", "This is another act.",
+                               "THE FINAL ACT"])
+
+    def test_multiline_action(self):
+        s = fountain.parse(load("MultilineAction"))
+        self.assertEqual(len(s.elements), 3)
+        self.assertEqual(s.elements[1].type, "Action")
+        self.assertIn("WALTER HILL", s.elements[1].text)
+
+    def test_indented_cues(self):
+        s = fountain.parse(load("Indenting"))
+        chars = [e for e in s.elements if e.type == "Character"]
+        self.assertEqual(len(chars), 2)
+        self.assertEqual(chars[0].text.strip(), "BRICK")
+
+    def test_crlf_input(self):
+        a = fountain.parse("INT. ROOM - DAY\r\n\r\nAction.\r\n")
+        b = fountain.parse("INT. ROOM - DAY\n\nAction.\n")
+        self.assertEqual([(e.type, e.text) for e in a.elements],
+                         [(e.type, e.text) for e in b.elements])
+
+    def test_line_numbers_match_source(self):
+        src = "Title: X\nAuthor: Y\n\nFADE IN:\n\nINT. ROOM - DAY\n\nAction.\n"
+        s = fountain.parse(src)
+        lines = src.split("\n")
+        for e in s.elements:
+            self.assertEqual(lines[e.line], e.text.split("\n")[0], e)
+        src2 = "INT. ROOM - DAY\n\nAction.\n\nADAM\nHi.\n"
+        s2 = fountain.parse(src2)
+        lines2 = src2.split("\n")
+        for e in s2.elements:
+            self.assertEqual(lines2[e.line], e.text.split("\n")[0], e)
+
+
+class InlineTests(unittest.TestCase):
+    def test_bold_italic_underline(self):
+        self.assertEqual(fountain.inline("**bold**"), "<strong>bold</strong>")
+        self.assertEqual(fountain.inline("*italic*"), "<em>italic</em>")
+        self.assertEqual(fountain.inline("_under_"), "<u>under</u>")
+        self.assertEqual(fountain.inline("***both***"),
+                         "<strong><em>both</em></strong>")
+
+    def test_html_is_escaped(self):
+        self.assertIn("&lt;script&gt;", fountain.inline("<script>"))
+
+    def test_inline_note_removed(self):
+        self.assertEqual(fountain.inline("Hello [[note]] world"), "Hello  world")
+
+
+class PaginationTests(unittest.TestCase):
+    def test_explicit_page_break(self):
+        pages = fountain.paginate(fountain.parse(load("PageBreaks")).elements)
+        self.assertEqual(len(pages), 3)
+        self.assertEqual(pages[0][0].text, "Page one.")
+        self.assertEqual(pages[2][0].text, "Page three.")
+
+    def test_short_script_is_one_page(self):
+        s = fountain.parse("INT. ROOM - DAY\n\nHello.\n")
+        self.assertEqual(len(fountain.paginate(s.elements)), 1)
+
+    def test_long_script_splits(self):
+        action = "\n\n".join("Action line %d." % i for i in range(120))
+        s = fountain.parse("INT. ROOM - DAY\n\n" + action)
+        self.assertGreater(len(fountain.paginate(s.elements)), 1)
+
+    def test_scene_heading_keeps_with_next(self):
+        # Fill a page almost completely, then add a heading and an action.
+        lines = ["Action %d." % i for i in range(45)]
+        src = "INT. ROOM - DAY\n\n" + "\n\n".join(lines) + \
+              "\n\nINT. NEXT - NIGHT\n\nNext action.\n"
+        pages = fountain.paginate(fountain.parse(src).elements)
+        last = pages[0]
+        self.assertFalse(last[-1].type == "Scene Heading")
+
+    def test_big_fish_page_count(self):
+        s = fountain.parse(load("Big Fish"))
+        pages = fountain.paginate(s.elements)
+        # A feature script lands in the usual range; exact value is a regression
+        # guard, not an industry truth.
+        self.assertGreater(len(pages), 90)
+        self.assertLess(len(pages), 160)
+
+    def test_dual_dialogue_render(self):
+        s = fountain.parse(load("DualDialogue"))
+        body = fountain.render_pages(s)
+        self.assertIn("dual-dialogue-left", body)
+        self.assertIn("dual-dialogue-right", body)
+
+
+class AnalyseTests(unittest.TestCase):
+    def test_scene_parsing(self):
+        s = fountain.parse(load("Simple"))
+        info = fountain.analyse(s)
+        self.assertEqual(info["scene_count"], 3)
+        self.assertEqual(info["scenes"][0]["prefix"], "INT")
+        self.assertEqual(info["scenes"][0]["location"], "OFFICE")
+        self.assertEqual(info["scenes"][0]["time"], "MORNING")
+        self.assertEqual(info["scenes"][1]["prefix"], "EXT")
+        # The forced scene heading has no INT/EXT prefix and is flagged.
+        self.assertIn("slug-format", [f["code"] for f in info["findings"]])
+
+    def test_characters_counted(self):
+        s = fountain.parse(load("Dialogue"))
+        info = fountain.analyse(s)
+        names = {c["name"]: c["lines"] for c in info["characters"]}
+        self.assertEqual(names["ADAM"], 5)
+        self.assertIn("EVE", names)
+
+    def test_findings_flag_bad_slug(self):
+        src = ("INT. ROOM\n\nAction.\n\n"
+               "INT. Room - DAY\n\nMore.\n\n"
+               "INT. ROOM - NIGHT\n\nEnd.\n")
+        info = fountain.analyse(fountain.parse(src))
+        codes = [f["code"] for f in info["findings"]]
+        self.assertIn("slug-time", codes)
+        self.assertIn("location-case", codes)
+
+    def test_dialogue_before_scene(self):
+        src = "ADAM\nHello.\n\nINT. ROOM - DAY\n\nAction.\n"
+        info = fountain.analyse(fountain.parse(src))
+        self.assertIn("dialogue-before-scene",
+                      [f["code"] for f in info["findings"]])
+
+    def test_duplicate_scene_number(self):
+        src = ("INT. ROOM - DAY #1#\n\nA.\n\nEXT. YARD - NIGHT #1#\n\nB.\n")
+        info = fountain.analyse(fountain.parse(src))
+        self.assertIn("duplicate-scene-number",
+                      [f["code"] for f in info["findings"]])
+
+    def test_outline_sections_and_synopsis(self):
+        src = ("# Act One\n\n= Maya finds the letter.\n\n"
+               "## Sequence A\n\nINT. ROOM - DAY\n\nAction.\n")
+        info = fountain.analyse(fountain.parse(src))
+        outline = info["outline"]
+        self.assertEqual([item["type"] for item in outline],
+                         ["section", "synopsis", "section"])
+        self.assertEqual(outline[0]["text"], "Act One")
+        self.assertEqual(outline[0]["depth"], 1)
+        self.assertEqual(outline[1]["text"], "Maya finds the letter.")
+        self.assertEqual(outline[2]["depth"], 2)
+        self.assertIn("line", outline[0])
+
+    def test_outline_depth_clamped(self):
+        info = fountain.analyse(fountain.parse("##### Deep\n\nAction.\n"))
+        self.assertEqual(info["outline"][0]["depth"], 4)
+
+    def test_outline_empty_without_sections(self):
+        info = fountain.analyse(fountain.parse("INT. ROOM - DAY\n\nAction.\n"))
+        self.assertEqual(info["outline"], [])
+
+
+class HtmlTests(unittest.TestCase):
+    def test_standalone_html_has_classes(self):
+        html = fountain.to_html(load("Simple"), "Simple")
+        self.assertTrue(html.startswith("<!DOCTYPE html>"))
+        for cls in ("scene-heading", "action", "character", "dialogue",
+                    "parenthetical", "transition", "page-number"):
+            self.assertIn("class='%s'" % cls, html)
+
+    def test_title_page_rendered(self):
+        html = fountain.to_html(load("Simple"), "Simple")
+        self.assertIn("A Simple Script", html)
+        self.assertIn("Nima Yousefi", html)
+
+    def test_ignored_elements_not_rendered(self):
+        html = fountain.to_html(load("Simple"), "Simple")
+        self.assertNotIn("This text is in the boneyard", html)
+        self.assertNotIn("Comment", html)
+        self.assertNotIn("This is the first act", html)
+
+
+if __name__ == "__main__":
+    unittest.main()

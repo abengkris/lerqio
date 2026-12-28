@@ -1,0 +1,84 @@
+# AGENTS.md
+
+Guidance for coding agents working on lerqio.
+
+## What this is
+
+lerqio is a local-first screenplay editor for Fountain files. It is a Python
+stdlib HTTP server (`app.py`) plus a vanilla HTML/CSS/JS UI (`web/`). No
+third-party dependencies, no build step, no database.
+
+## Architecture rules
+
+- **`fountain.py` is the only parser.** Do not re-implement Fountain parsing in
+  JavaScript. The browser gets parsed HTML and stats from the server.
+- **`app.py` is HTTP only.** Routing, JSON encoding, static files, token gate.
+  No parsing or disk access.
+- **`projects.py` owns disk access.** Every read/write of the workspace goes
+  through it. Validate project slugs, snapshot ids, note categories, and note
+  names there.
+- **`fdx.py` exports from the parsed `Script`.** No re-parsing.
+- Keep `Element` / `Script` in `fountain.py` as the shared data model.
+- Code, comments, docs, UI text, and commit messages are in **English**.
+- Python 3.9+ compatible (no `match`, no `X | Y` type syntax at runtime, use
+  `from __future__ import annotations`).
+
+## Commands
+
+```bash
+python3 app.py                                  # local, ~/.lerqio
+python3 app.py --workspace /path/to/workspace   # override workspace
+python3 app.py --host 0.0.0.0                   # LAN + token
+python3 -m unittest discover tests              # full test suite
+```
+
+## Security boundaries
+
+- Default bind is `127.0.0.1`. Never default to `0.0.0.0`.
+- With `--host` on a non-loopback address, a random token is required for
+  every non-loopback request (cookie or `Authorization: Bearer`). Keep the
+  `_authorised` check.
+- Project slugs are validated (`^[a-z0-9][a-z0-9-]{0,63}$`) and resolved paths
+  must stay under the workspace. `trash` is a reserved slug.
+- Deleting a project moves its folder to `<workspace>/trash/`; never
+  `rmtree` a project directory from request handling.
+- Snapshot ids are validated before reading files.
+- Note categories are limited to `bible`, `characters`, `world`, `research`;
+  note names use the slug pattern and resolved paths must stay inside
+  `notes/<category>/`.
+- Request bodies are capped (`MAX_BODY_BYTES`, `MAX_SCRIPT_BYTES`,
+  `MAX_NOTE_BYTES`).
+- Static files are served only from `web/`; no path traversal.
+- HTML output is escaped; inline styling is converted after escaping.
+
+## Frontend rules
+
+- The service worker is not registered on loopback; bump `CACHE` in
+  `web/sw.js` only when cutting a release, not per change.
+- Mobile-specific show/hide rules in `web/style.css` target the
+  `sec-outline`, `sec-scenes`, `sec-stats`, `sec-checks` classes, not
+  `:nth-child`, so adding a panel does not shift them.
+
+## Tests
+
+- Changing `fountain.py` requires updating/running `tests/test_fountain.py`.
+  Fixtures in `tests/fixtures/` come from the MIT-licensed reference
+  implementation and must stay in sync with the ported rules.
+- Changing `fdx.py` requires `tests/test_fdx.py` (XML well-formedness).
+- Changing `app.py` or `projects.py` requires `tests/test_app.py`.
+- Run `python3 -m unittest discover tests` before finishing.
+## Do not add without being asked
+
+- Offline editing/sync (service worker caches the shell only).
+- Cloud, accounts, collaboration, AI features.
+- WYSIWYG editing or a client-side parser.
+- New dependencies (stdlib is a hard constraint for the core).
+- Import of `.fdx` (export only).
+
+## Attribution
+
+Parser, paginator, fixtures, and preview CSS derive from
+[nyousefi/Fountain](https://github.com/nyousefi/Fountain) (MIT, Nima Yousefi &
+John August). FDX layout follows screenplain (MIT, Martin Vilcans). Keep
+`ATTRIBUTION.md`, the headers in `fountain.py` / `fdx.py`, and `LICENSE`
+intact when editing.

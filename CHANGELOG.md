@@ -1,0 +1,30 @@
+# Changelog
+
+## Unreleased
+
+- Notes: per-project `bible`, `characters`, `world`, and `research` notes stored
+  as plain Markdown under `notes/<category>/`, edited in a Notes dialog with
+  autosave.
+- Outline panel: Section Headings and Synopses extracted by the parser and
+  shown next to Scenes.
+- Rename and delete projects from the project panel. Delete moves the folder to
+  `<workspace>/trash/`; rename keeps the folder slug.
+- History is reachable from the mobile topbar again.
+- Service worker is skipped on loopback so development never serves stale
+  assets; `CACHE` stays at `v1` until the beta release.
+
+## 0.1.0
+
+Initial release.
+
+- Fountain parser ported from the `nyousefi/Fountain` reference parser.
+- Pagination using the reference layout rules, with `(MORE)` / `(CONT'D)`
+  dialogue splits.
+- Live HTML preview with screenplay CSS.
+- Scene navigator, page/minute estimate, character and location counts,
+  structural checks.
+- Local projects in `~/.lerqio` (`--workspace` override), autosave, and
+  snapshot history (last 50).
+- Export to standalone HTML, Final Draft `.fdx`, and `.fountain`.
+- Responsive UI with mobile tabs and PWA app-shell caching.
+- Optional LAN access with a token gate (`--host 0.0.0.0`).
