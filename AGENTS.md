@@ -86,7 +86,7 @@ python3 assets/brand/build/generate-assets.py   # regenerate brand assets (optio
   keep browser tests mandatory with `LERQIO_REQUIRE_BROWSER_TESTS=1`; a green
   run must mean they actually ran. Do not treat skipped browser tests as
   success.
-- The Linux browser job installs pinned Playwright and Chromium, runs
+- The Ubuntu 24.04 browser job installs pinned Playwright and Chromium, runs
   `LERQIO_REQUIRE_BROWSER_TESTS=1 python3 -m unittest discover tests`, and
   uploads `artifacts/` (test log, screenshots, Playwright traces) on failure.
   Set `LERQIO_BROWSER_ARTIFACTS` locally to exercise artifact capture.

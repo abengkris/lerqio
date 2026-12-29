@@ -124,12 +124,12 @@ browser binary explicitly.
 `main`, and manual workflow dispatch. The workflow has four job groups:
 
 - **JavaScript syntax** — Node.js 24 validates `web/app.js` and `web/sw.js`.
-- **Python unit tests** — Python 3.9 and 3.14 on Ubuntu, macOS, and Windows
+- **Python unit tests** — Python 3.9 and 3.14 on Ubuntu 24.04, macOS, and Windows
   run `py_compile` plus the non-browser test suite. The filesystem security
   module is included automatically when present.
 - **Filesystem security** — Linux runs the storage/symlink security tests and
   the full filesystem security regression module when present.
-- **Browser tests** — Ubuntu with Python 3.14, Playwright 1.66.1, Chromium, and
+- **Browser tests** — Ubuntu 24.04 with Python 3.14, Playwright 1.66.1, Chromium, and
   required system dependencies runs the full suite with
   `LERQIO_REQUIRE_BROWSER_TESTS=1`; missing browser support fails the job.
   Logs, screenshots, and Playwright traces from failed browser tests upload as
