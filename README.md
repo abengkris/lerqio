@@ -15,7 +15,7 @@ lerqio/
   projects.py       Workspace, projects, notes, history snapshots
   web/              Browser UI (vanilla HTML/CSS/JS, installable PWA)
   assets/brand/     Logo, icon, and social assets + regeneration script
-  tests/            unittest suite; autosave/Notes browser tests need Playwright
+  tests/            unittest suite; browser autosave/Notes tests need Playwright
   docs/             Format support and export notes
 ```
 
@@ -72,6 +72,13 @@ Notes are free-form Markdown files. The four category folders are fixed; any
 additional `.md` file you drop in a folder shows up in the Notes dialog.
 Missing files read as empty and are created on first save.
 
+Workspace operations use descriptor-relative I/O with `O_NOFOLLOW` and
+`O_DIRECTORY` on POSIX (Linux, macOS, BSDs) so symlink swaps inside the
+workspace cannot escape project directories. Platforms without `dir_fd`
+support (notably Windows) fall back to `lstat` validation and atomic replace;
+on those platforms do not make the workspace writable by untrusted local
+users. See `DESIGN.md` for the threat model and guarantees.
+
 ## Brand
 
 The official logo, icon set, and social images live in `assets/brand/`.
@@ -110,13 +117,13 @@ python3 -m pip install -r .github/requirements-ci.txt
 python3 -m playwright install --with-deps chromium
 ```
 
-106 tests cover the parser (against the reference implementation's fixtures),
+128 tests cover the parser (against the reference implementation's fixtures),
 pagination, HTML rendering, FDX export, outline extraction, note storage and
-path safety, Notes autosave/recovery and screenplay autosave concurrency in a
-real browser, project storage, the HTTP API, the LAN token gate, and served
-brand assets. `LERQIO_REQUIRE_BROWSER_TESTS=1` makes missing Playwright or
-Chromium fail instead of skipping; `LERQIO_CHROMIUM=/path/to/chrome` selects a
-browser binary explicitly.
+path safety, filesystem boundary/TOCTOU hardening, Notes autosave/recovery and
+screenplay autosave concurrency in a real browser, project storage, the HTTP
+API, the LAN token gate, and served brand assets. `LERQIO_REQUIRE_BROWSER_TESTS=1`
+makes missing Playwright or Chromium fail instead of skipping;
+`LERQIO_CHROMIUM=/path/to/chrome` selects a browser binary explicitly.
 
 ## Continuous integration
 

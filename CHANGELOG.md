@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Filesystem security: anchor workspace operations to directory descriptors
+  with `O_NOFOLLOW`/`O_DIRECTORY`, reject symlinked workspace, project,
+  metadata, screenplay, history, notes, and trash entries, validate regular
+  file types, and move deleted projects without following symlinks. Platforms
+  without `dir_fd` support retain lstat validation with documented TOCTOU
+  limitations.
 - CI: add GitHub Actions workflow for pull requests to `main`, pushes to
   `main`, and manual dispatch. It runs JavaScript syntax checks, Python 3.9 and
   3.14 unit/compile checks on Ubuntu and Windows, Python 3.14 on macOS, Linux

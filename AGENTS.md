@@ -40,13 +40,18 @@ python3 assets/brand/build/generate-assets.py   # regenerate brand assets (optio
 - With `--host` on a non-loopback address, a random token is required for
   every non-loopback request (cookie or `Authorization: Bearer`). Keep the
   `_authorised` check.
-- Project slugs are validated (`^[a-z0-9][a-z0-9-]{0,63}$`) and resolved paths
-  must stay under the workspace. `trash` is a reserved slug.
+- Project slugs are validated (`^[a-z0-9][a-z0-9-]{0,63}$`) and storage
+  operations stay under the workspace through anchored directory descriptors.
+  `trash` is a reserved slug.
+- `projects.py` performs workspace I/O through `_Dir` directory handles with
+  `dir_fd` + `O_NOFOLLOW`/`O_DIRECTORY` on POSIX. Do not replace these with
+  resolve-then-open path checks. Reject symlinks and non-regular file types at
+  the operation boundary; keep the portable lstat fallback documented.
 - Deleting a project moves its folder to `<workspace>/trash/`; never
   `rmtree` a project directory from request handling.
 - Snapshot ids are validated before reading files.
 - Note categories are limited to `bible`, `characters`, `world`, `research`;
-  note names use the slug pattern and resolved paths must stay inside
+  note names use the slug pattern and note I/O stays inside
   `notes/<category>/`.
 - Request bodies are capped (`MAX_BODY_BYTES`, `MAX_SCRIPT_BYTES`,
   `MAX_NOTE_BYTES`).
@@ -71,6 +76,9 @@ python3 assets/brand/build/generate-assets.py   # regenerate brand assets (optio
   implementation and must stay in sync with the ported rules.
 - Changing `fdx.py` requires `tests/test_fdx.py` (XML well-formedness).
 - Changing `app.py` or `projects.py` requires `tests/test_app.py`.
+- Filesystem boundary and TOCTOU tests live in
+  `tests/test_filesystem_security.py`; keep symlink, traversal, unexpected
+  file-type, trash, and directory-swap coverage when changing `projects.py`.
 - Notes autosave/recovery browser tests live in `tests/test_notes.py` and
   `tests/test_autosave.py` and use Playwright + Chromium; set
   `LERQIO_REQUIRE_BROWSER_TESTS=1` to fail instead of skipping.
@@ -100,7 +108,6 @@ python3 assets/brand/build/generate-assets.py   # regenerate brand assets (optio
   adding JavaScript or test modules, update workflow coverage at the same time.
 - CI-only Python tooling is pinned in `.github/requirements-ci.txt`; the app
   and non-browser tests stay stdlib only.
-
 ## Do not add without being asked
 
 - Offline editing/sync (service worker caches the shell only).
