@@ -327,9 +327,11 @@ class AutosaveBrowserTests(unittest.TestCase):
         self._wait_status("Save failed")
         self.assertEqual(self._draft(), interrupted)
 
-        self.page.unroute(SAVE_ROUTE)
+        # Keep the failed route through reload: pagehide attempts a save, and
+        # it must fail so the unsaved draft survives for recovery.
         self.page.reload()
         self._wait_loaded(interrupted)
+        self.page.unroute(SAVE_ROUTE)
         self._wait_status("Restored unsaved draft")
 
         self.page.click("#save-btn")

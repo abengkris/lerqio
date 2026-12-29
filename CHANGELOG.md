@@ -11,8 +11,8 @@
 - History: accept collision-suffixed snapshot IDs so rapid saves stay visible
   and capped at the intended limit.
 - Tests: resolve temporary workspaces so path checks match runtime behavior on
-  macOS and Windows, and keep the failed note-save route through reload so the
-  recovery test does not race the pagehide flush.
+  macOS and Windows, and keep failed-save routes through reload in browser
+  recovery tests so they do not race the pagehide flush.
 - Notes autosave: serialize writes with revision tracking, recover unsaved
   drafts from versioned localStorage entries, flush before note/project
   switches, and reject symlinked note paths.
