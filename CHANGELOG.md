@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- LQ-04A: verify the merged LQ-04 baseline on `main` (`2cd381e`), including
+  the successful 8-job main CI run, the 128-test suite with mandatory browser
+  tests, Python/JavaScript checks, LQ-03 filesystem security regression
+  coverage, and branch protection required checks. Detailed verification is
+  recorded in `docs/LQ-04A-CI-MAIN-VERIFICATION.md`.
 - Filesystem security: anchor workspace operations to directory descriptors
   with `O_NOFOLLOW`/`O_DIRECTORY`, reject symlinked workspace, project,
   metadata, screenplay, history, notes, and trash entries, validate regular
