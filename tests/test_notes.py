@@ -21,6 +21,11 @@ try:
 except ImportError:  # pragma: no cover - optional test dependency
     sync_playwright = None
 
+try:
+    from tests import browser_artifacts
+except ImportError:  # when tests are imported as top-level modules
+    import browser_artifacts
+
 import app
 import projects
 
@@ -89,11 +94,13 @@ class NotesBrowserTests(unittest.TestCase):
         self.thread.start()
         self.base = "http://127.0.0.1:%d" % self.port
         self.page = self.browser.new_page()
+        self._trace_started = browser_artifacts.start(self.page)
         self.requests = []
         self.page.goto(self.base)
         self._wait_loaded(self.initial)
 
     def tearDown(self):
+        browser_artifacts.stop(self, self.page, self._trace_started)
         self.page.close()
         self.server.shutdown()
         self.server.server_close()

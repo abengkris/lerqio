@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- CI: add GitHub Actions workflow for pull requests to `main`, pushes to
+  `main`, and manual dispatch. It runs JavaScript syntax checks, Python 3.9 and
+  3.14 unit/compile checks on Ubuntu, macOS, and Windows, Linux filesystem
+  security tests, and the full Playwright/Chromium browser suite with
+  mandatory browser execution; failed browser tests upload logs, screenshots,
+  and Playwright traces.
 - Notes autosave: serialize writes with revision tracking, recover unsaved
   drafts from versioned localStorage entries, flush before note/project
   switches, and reject symlinked note paths.
