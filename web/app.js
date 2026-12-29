@@ -11,6 +11,8 @@
     current: null,        // project slug
     script: '',           // last saved text
     dirty: false,
+    editorRevision: 0,
+    savedRevision: 0,
     renderTimer: null,
     saveTimer: null,
     renderAbort: null,
@@ -26,6 +28,9 @@
     noteTimer: null,
   };
 
+  let saveLoop = null;
+  let saveRequested = false;
+  let saveQuiet = true;
   let noteSaveLoop = null;
   let noteSaveRequested = false;
   let noteSaveQuiet = true;
@@ -225,7 +230,7 @@
   }
 
   async function openProject(slug) {
-    if (state.dirty && state.current) {
+    if (state.current) {
       await saveNow(true);
     }
     if (state.current &&
@@ -243,6 +248,8 @@
     state.current = slug;
     state.script = project.script;
     state.dirty = false;
+    state.editorRevision = 0;
+    state.savedRevision = 0;
     state.notes = [];
     state.noteCategory = null;
     state.noteEntry = null;
@@ -258,6 +265,7 @@
     const local = localStorage.getItem(localStorageKey(slug));
     if (local !== null && local !== project.script) {
       els.editor.value = local;
+      state.editorRevision = 1;
       state.dirty = true;
       setSaveStatus('Restored unsaved draft', 'warn');
     } else {
@@ -349,7 +357,7 @@
   async function confirmDelete() {
     const slug = state.current;
     if (!slug) return;
-    if (state.dirty) await saveNow(true);
+    await saveNow(true);
     if (state.dirty) {
       toast('Could not save the script before deleting');
       return;
@@ -374,6 +382,8 @@
     state.current = null;
     state.script = '';
     state.dirty = false;
+    state.editorRevision = 0;
+    state.savedRevision = 0;
     state.notes = [];
     state.noteCategory = null;
     state.noteEntry = null;
@@ -395,42 +405,117 @@
   // ---- editor & autosave ----------------------------------------------
 
   function onEditorInput() {
-    state.dirty = true;
-    setSaveStatus('Unsaved…', 'warn');
+    const text = els.editor.value;
+    state.editorRevision += 1;
+    state.dirty = text !== state.script;
     if (state.current) {
-      localStorage.setItem(localStorageKey(state.current), els.editor.value);
+      localStorage.setItem(localStorageKey(state.current), text);
     }
-    scheduleSave();
+    if (state.dirty) {
+      setSaveStatus('Unsaved…', 'warn');
+      scheduleSave();
+    } else if (saveLoop) {
+      // An in-flight save may persist older text; queue this matching content
+      // to be persisted after it finishes.
+      saveRequested = true;
+    } else {
+      clearTimeout(state.saveTimer);
+      state.saveTimer = null;
+      setSaveStatus('Saved', 'ok');
+    }
     scheduleRender(300);
   }
 
   function scheduleSave() {
     clearTimeout(state.saveTimer);
-    state.saveTimer = setTimeout(() => saveNow(true), 800);
+    state.saveTimer = setTimeout(() => {
+      state.saveTimer = null;
+      saveNow(true);
+    }, 800);
   }
 
-  async function saveNow(quiet = false) {
-    if (!state.current) return;
-    clearTimeout(state.saveTimer);
+  async function saveLatest(quiet) {
+    const slug = state.current;
+    if (!slug) return;
+    const revision = state.editorRevision;
     const text = els.editor.value;
-    if (!state.dirty && text === state.script) {
-      if (!quiet) toast('Nothing to save');
+    if (text === state.script) {
+      state.savedRevision = Math.max(state.savedRevision, state.editorRevision);
+      state.dirty = false;
+      if (!quiet) toast('Saved');
       return;
     }
+    state.dirty = true;
     try {
-      await api(`/api/projects/${state.current}/script`, {
+      await api(`/api/projects/${slug}/script`, {
         method: 'PUT',
         body: { script: text, snapshot: true },
       });
-      state.script = text;
-      state.dirty = false;
-      localStorage.removeItem(localStorageKey(state.current));
-      setSaveStatus('Saved', 'ok');
-      if (!quiet) toast('Saved');
+      if (slug === state.current) {
+        if (revision >= state.savedRevision) {
+          state.script = text;
+          state.savedRevision = revision;
+        }
+        if (els.editor.value === state.script) {
+          state.savedRevision = state.editorRevision;
+          state.dirty = false;
+          setSaveStatus('Saved', 'ok');
+          if (!quiet) toast('Saved');
+        } else {
+          state.dirty = true;
+          setSaveStatus('Unsaved…', 'warn');
+          if (!saveRequested && !state.saveTimer) scheduleSave();
+        }
+      }
+      const key = localStorageKey(slug);
+      if (localStorage.getItem(key) === text) {
+        localStorage.removeItem(key);
+      }
     } catch (err) {
-      setSaveStatus('Save failed', 'error');
-      if (!quiet) toast(err.message);
+      if (slug === state.current) {
+        state.dirty = els.editor.value !== state.script;
+        if (state.dirty) {
+          setSaveStatus('Save failed', 'error');
+        } else {
+          setSaveStatus('Saved', 'ok');
+        }
+        if (!quiet) toast(err.message);
+      }
     }
+  }
+
+  async function drainSaveQueue() {
+    while (saveRequested) {
+      saveRequested = false;
+      const quiet = saveQuiet;
+      saveQuiet = true;
+      await saveLatest(quiet);
+    }
+  }
+
+  function saveNow(quiet = false) {
+    if (!state.current) return Promise.resolve();
+    clearTimeout(state.saveTimer);
+    state.saveTimer = null;
+    const text = els.editor.value;
+    if (!state.dirty && text === state.script) {
+      if (!saveLoop) {
+        if (!quiet) toast('Nothing to save');
+        return Promise.resolve();
+      }
+      saveRequested = true;
+      saveQuiet = saveQuiet && quiet;
+      return saveLoop;
+    }
+    state.dirty = true;
+    saveRequested = true;
+    saveQuiet = saveLoop ? (saveQuiet && quiet) : quiet;
+    if (!saveLoop) {
+      saveLoop = drainSaveQueue().finally(() => {
+        saveLoop = null;
+      });
+    }
+    return saveLoop;
   }
 
   // ---- preview & stats -------------------------------------------------

@@ -75,8 +75,15 @@ Create project → write in the editor → live preview → read scenes/stats/ch
 ## Autosave and history
 
 - Debounce 800ms after typing, plus save on blur, tab hide, and page hide.
+- Autosave saves are serialized. Each request captures the current editor
+  revision and text; a response only clears `dirty` and the draft when the
+  editor still matches the persisted text. Newer edits stay dirty and are
+  saved next.
+- Save triggers received during an in-flight request are coalesced into one
+  follow-up save of the latest revision.
 - An unsaved draft is mirrored to `localStorage` per project and restored if
-  the server copy differs; it is cleared after a successful save.
+  the server copy differs. Failed saves keep the draft; a successful save
+  clears only the draft whose text matches what was persisted.
 - Every save that changes the file snapshots the previous content. History is
   capped at 50 snapshots per project.
 - Restoring a snapshot first saves the current content as a snapshot.
