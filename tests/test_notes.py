@@ -338,9 +338,11 @@ class NotesBrowserTests(unittest.TestCase):
         self.assertEqual(self._draft(), "")
         self.assertEqual(self._server_note("bible", "overview"), "Bible start.\n")
 
-        self.page.unroute(NOTE_SAVE_ROUTE)
+        # Keep the failed route through reload: pagehide attempts a save, and
+        # it must fail so the unsaved draft survives for recovery.
         self.page.reload()
         self._wait_loaded(self.initial)
+        self.page.unroute(NOTE_SAVE_ROUTE)
         self._open_notes("")
         self._wait_status("Restored unsaved draft")
 

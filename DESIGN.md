@@ -120,15 +120,67 @@ Create project → write in the editor → live preview → read scenes/stats/ch
   Notes saves and keeps a failed draft recoverable.
 - Note path resolution rejects symlinked notes directories, category
   directories, and Markdown files, and requires all note operations to stay
-  inside the project's `notes/` directory. Concurrent symlink swaps between
-  validation and file I/O are outside the current hardening and would require
-  a separate directory-fd/`O_NOFOLLOW` change if hostile local processes are
-  part of the threat model.
+  inside the project's `notes/` directory. Like every workspace operation,
+  notes are opened relative to anchored directory descriptors with
+  `O_NOFOLLOW`; see Filesystem security below.
 - The Outline panel is derived from the script on every render: Section
   Headings (indented by depth, clamped 1-4) and Synopses in document order.
   Nothing is stored for it.
 - Notes live in a dialog so desktop and mobile share one implementation; on
   phones the list moves above the textarea.
+
+## Filesystem security
+
+Threat model: a local process can create, replace, or remove entries inside
+the configured workspace while Lerqio is running. Parent directories above the
+canonical workspace root are trusted; `--workspace` is canonicalized once at
+startup. HTTP clients can only influence validated slugs, fixed note
+categories, note names, and snapshot ids.
+
+Guarantees on POSIX platforms with `dir_fd`, `O_NOFOLLOW`, and `O_DIRECTORY`
+(Linux, macOS, BSDs):
+
+- Every workspace operation opens the workspace directory with
+  `O_DIRECTORY|O_NOFOLLOW` and descends through opened directory descriptors
+  using relative `os.open`/`os.stat`/`os.mkdir`/`os.rename`/`os.unlink` calls.
+  Symlinked workspace, project, history, notes, and category entries are
+  rejected.
+- Regular files (`project.json`, `script.fountain`, snapshots, notes) are
+  opened relative to the anchored directory with `O_NOFOLLOW`, checked with
+  `fstat`, and rejected unless they are regular files. Directories, FIFOs,
+  sockets, and other non-regular entries are rejected before reading or
+  writing; `O_NONBLOCK` prevents a FIFO race from blocking a read.
+- Atomic replacement writes a temp file in the target directory and renames it
+  over the validated entry. A symlink swapped in before the rename can only
+  replace the directory entry; the rename never writes through to an external
+  target.
+- Project deletion moves the directory entry to `trash/` with descriptor-
+  relative rename and a reserved placeholder destination, without following
+  symlinks. Symlinks inside the moved folder move as links and their targets
+  are untouched.
+- Listing skips unsafe symlinks and non-regular entries for individual notes,
+  snapshots, and projects; direct read/write/delete operations reject them.
+- Path traversal is rejected by slug, category, note-name, and snapshot-id
+  validation plus descriptor containment.
+
+Portable fallback: platforms without `dir_fd`/`O_NOFOLLOW`/`O_DIRECTORY`
+(notably Windows) validate path components with `lstat(follow_symlinks=False)`
+and use exclusive temp files plus `os.replace`. Known symlinks and
+non-regular entries are rejected, and replacement does not follow a
+destination symlink, but a local attacker racing a directory-component swap
+between validation and open cannot be prevented by path checks alone. On those
+platforms the workspace should not be writable by untrusted local users when
+TOCTOU protection against local processes is required.
+
+Limitations: parent directories above the canonical workspace root are
+trusted; concurrent tabs remain last-write-wins; writes are atomic but not
+`fsync`ed; and an attacker with write access to the workspace can still remove
+or replace workspace entries. The guarantee is that Lerqio operations do not
+read, write, create, or delete targets outside the authorized workspace. Device
+nodes require elevated privileges to create and are rejected by the regular
+file type check. Static web assets are served from the application's `web/`
+directory with resolved containment checks and are outside the
+workspace-controlled threat surface.
 
 ## LAN access
 
