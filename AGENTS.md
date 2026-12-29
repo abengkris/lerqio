@@ -79,10 +79,35 @@ python3 assets/brand/build/generate-assets.py   # regenerate brand assets (optio
 - Filesystem boundary and TOCTOU tests live in
   `tests/test_filesystem_security.py`; keep symlink, traversal, unexpected
   file-type, trash, and directory-swap coverage when changing `projects.py`.
-- Notes autosave/recovery browser tests live in `tests/test_notes.py` and use
-  Playwright + Chromium when available; set `LERQIO_REQUIRE_BROWSER_TESTS=1`
-  to fail instead of skipping.
-- Run `python3 -m unittest discover tests` before finishing.
+- Notes autosave/recovery browser tests live in `tests/test_notes.py` and
+  `tests/test_autosave.py` and use Playwright + Chromium; set
+  `LERQIO_REQUIRE_BROWSER_TESTS=1` to fail instead of skipping.
+- Run `python3 -m unittest discover tests` before finishing. Also run
+  `python3 -m py_compile app.py projects.py fountain.py fdx.py` and
+  `node --check web/app.js` / `node --check web/sw.js` when touching those
+  files.
+
+## CI
+
+- `.github/workflows/ci.yml` is the quality gate for pull requests to `main`,
+  pushes to `main`, and manual dispatch. Keep all jobs required for merges and
+  keep browser tests mandatory with `LERQIO_REQUIRE_BROWSER_TESTS=1`; a green
+  run must mean they actually ran. Do not treat skipped browser tests as
+  success.
+- The Ubuntu 24.04 browser job installs pinned Playwright and Chromium, runs
+  `LERQIO_REQUIRE_BROWSER_TESTS=1 python3 -m unittest discover tests`, and
+  uploads `artifacts/` (test log, screenshots, Playwright traces) on failure.
+  Set `LERQIO_BROWSER_ARTIFACTS` locally to exercise artifact capture.
+- The Python matrix covers the minimum and current supported Python versions
+  on Ubuntu and Windows, plus current Python on macOS for POSIX filesystem
+  compatibility. The dedicated Linux filesystem security job
+  runs current storage security tests plus `tests/test_filesystem_security.py`
+  when that module is present.
+- Pin GitHub Actions to immutable commit SHAs, keep workflow permissions at
+  `contents: read`, avoid secrets, and do not add runtime dependencies. When
+  adding JavaScript or test modules, update workflow coverage at the same time.
+- CI-only Python tooling is pinned in `.github/requirements-ci.txt`; the app
+  and non-browser tests stay stdlib only.
 ## Do not add without being asked
 
 - Offline editing/sync (service worker caches the shell only).

@@ -1,0 +1,180 @@
+name: CI
+
+"on":
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  javascript:
+    name: JavaScript syntax
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Check JavaScript syntax
+        run: |
+          node --version
+          node --check web/app.js
+          node --check web/sw.js
+
+  python:
+    name: Python unit tests (${{ matrix.os }}, ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.9"
+          - os: ubuntu-24.04
+            python-version: "3.14"
+          - os: macos-15
+            python-version: "3.14"
+          - os: windows-latest
+            python-version: "3.9"
+          - os: windows-latest
+            python-version: "3.14"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.0.1
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Compile and run non-browser tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON=python3
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            PYTHON=python
+          fi
+          "$PYTHON" --version
+          "$PYTHON" -m py_compile app.py projects.py fountain.py fdx.py
+          modules=(tests.test_fountain tests.test_fdx tests.test_app)
+          if [ -f tests/test_filesystem_security.py ]; then
+            modules+=(tests.test_filesystem_security)
+          else
+            echo "::notice title=Filesystem security suite::tests/test_filesystem_security.py is not present on this commit; storage/symlink security tests in tests.test_app still run."
+          fi
+          "$PYTHON" -m unittest -v "${modules[@]}"
+
+  filesystem-security:
+    name: Filesystem security (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.0.1
+        with:
+          python-version: "3.14"
+      - name: Run filesystem security tests
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m unittest -v tests.test_app.ProjectStorageTests
+          if [ -f tests/test_filesystem_security.py ]; then
+            python3 -m unittest -v tests.test_filesystem_security
+          else
+            echo "::notice title=Filesystem security suite::tests/test_filesystem_security.py is not on this branch yet; running existing storage security tests only."
+            {
+              echo "### Filesystem security suite status"
+              echo ""
+              echo '`tests/test_filesystem_security.py` is not present on this commit'
+              echo '(LQ-03/PR #4 is not merged into this branch), so the full LQ-03'
+              echo 'regression suite could not run. Existing storage and symlink tests'
+              echo 'in `tests.test_app.ProjectStorageTests` ran and passed.'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  browser-tests:
+    name: Browser tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LERQIO_REQUIRE_BROWSER_TESTS: "1"
+      LERQIO_BROWSER_ARTIFACTS: ${{ github.workspace }}/artifacts/browser
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.0.1
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: .github/requirements-ci.txt
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('.github/requirements-ci.txt') }}
+      - name: Install test dependencies
+        run: |
+          python3 --version
+          node --version
+          python3 -m pip install --requirement .github/requirements-ci.txt
+      - name: Install Chromium and system dependencies
+        run: python3 -m playwright install --with-deps chromium
+      - name: Run full suite with browser tests required
+        run: |
+          set -o pipefail
+          mkdir -p artifacts/browser
+          python3 -m unittest discover tests -v 2>&1 | tee artifacts/browser-tests.log
+      - name: Verify browser tests ran without skips
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          log = Path("artifacts/browser-tests.log").read_text(encoding="utf-8")
+          required = ("NotesBrowserTests", "AutosaveBrowserTests")
+          missing = [name for name in required if name not in log]
+          skipped = [
+              line for line in log.splitlines()
+              if "... skipped" in line or "skipped=" in line
+          ]
+          if missing:
+              raise SystemExit(
+                  "browser test classes missing from log: %s" % ", ".join(missing))
+          if skipped:
+              raise SystemExit(
+                  "skipped tests are not allowed in CI:\n%s" % "\n".join(skipped))
+          print("browser test classes executed with no skips")
+          PY
+      - name: Upload browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 7

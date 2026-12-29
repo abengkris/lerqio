@@ -8,6 +8,17 @@
   file types, and move deleted projects without following symlinks. Platforms
   without `dir_fd` support retain lstat validation with documented TOCTOU
   limitations.
+- CI: add GitHub Actions workflow for pull requests to `main`, pushes to
+  `main`, and manual dispatch. It runs JavaScript syntax checks, Python 3.9 and
+  3.14 unit/compile checks on Ubuntu and Windows, Python 3.14 on macOS, Linux
+  filesystem security tests, and the full Playwright/Chromium browser suite
+  with mandatory browser execution; failed browser tests upload logs,
+  screenshots, and Playwright traces.
+- History: accept collision-suffixed snapshot IDs so rapid saves stay visible
+  and capped at the intended limit.
+- Tests: resolve temporary workspaces so path checks match runtime behavior on
+  macOS and Windows, and keep failed-save routes through reload in browser
+  recovery tests so they do not race the pagehide flush.
 - Notes autosave: serialize writes with revision tracking, recover unsaved
   drafts from versioned localStorage entries, flush before note/project
   switches, and reject symlinked note paths.

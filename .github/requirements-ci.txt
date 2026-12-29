@@ -1,0 +1,3 @@
+# Test-only dependency for the browser regression suite. The application and
+# the rest of the test suite remain Python stdlib only.
+playwright==1.66.1

@@ -2,7 +2,8 @@
 
 These tests exercise the real UI and HTTP server. They require Playwright and
 Chromium; when either is unavailable the class is skipped so the stdlib-only
-test suite can still run.
+test suite can still run unless ``LERQIO_REQUIRE_BROWSER_TESTS=1`` is set,
+which turns those skips into failures for CI.
 """
 
 import json
@@ -20,10 +21,16 @@ try:
 except ImportError:  # pragma: no cover - optional test dependency
     sync_playwright = None
 
+try:
+    from tests import browser_artifacts
+except ImportError:  # when tests are imported as top-level modules
+    import browser_artifacts
+
 import app
 import projects
 
 SAVE_ROUTE = "**/api/projects/*/script"
+REQUIRE_BROWSER = os.environ.get("LERQIO_REQUIRE_BROWSER_TESTS") == "1"
 
 
 def launch_chromium(playwright):
@@ -43,13 +50,19 @@ class AutosaveBrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if sync_playwright is None:
-            raise unittest.SkipTest("playwright is not installed")
+            message = "playwright is not installed"
+            if REQUIRE_BROWSER:
+                raise AssertionError(message)
+            raise unittest.SkipTest(message)
         cls._playwright = sync_playwright().start()
         try:
             cls.browser = launch_chromium(cls._playwright)
         except Exception as exc:  # pragma: no cover - environment dependent
             cls._playwright.stop()
-            raise unittest.SkipTest("Chromium is not available: %s" % exc)
+            message = "Chromium is not available: %s" % exc
+            if REQUIRE_BROWSER:
+                raise AssertionError(message)
+            raise unittest.SkipTest(message)
 
     @classmethod
     def tearDownClass(cls):
@@ -68,11 +81,13 @@ class AutosaveBrowserTests(unittest.TestCase):
         self.thread.start()
         self.base = "http://127.0.0.1:%d" % self.port
         self.page = self.browser.new_page()
+        self._trace_started = browser_artifacts.start(self.page)
         self.requests = []
         self.page.goto(self.base)
         self._wait_loaded(self.initial)
 
     def tearDown(self):
+        browser_artifacts.stop(self, self.page, self._trace_started)
         self.page.close()
         self.server.shutdown()
         self.server.server_close()

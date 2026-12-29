@@ -202,6 +202,23 @@ workspace-controlled threat surface.
   a release.
 - Offline editing/sync is explicitly out of scope for phase 1.
 
+## Continuous integration
+
+- GitHub Actions (`.github/workflows/ci.yml`) validates pull requests against
+  `main`, pushes to `main`, and manual dispatches.
+- Ubuntu runs the mandatory browser gate (Python 3.14, Playwright, Chromium)
+  with `LERQIO_REQUIRE_BROWSER_TESTS=1` so missing browser support fails rather
+  than skipping. Browser failure logs, screenshots, and Playwright traces are
+  uploaded as workflow artifacts.
+- Python 3.9 and 3.14 unit jobs run on Ubuntu and Windows, alongside
+  `py_compile`, JavaScript syntax checks, and a dedicated Linux filesystem
+  security job; macOS runs Python 3.14 to exercise POSIX filesystem behavior. macOS tests POSIX filesystem behavior; Windows exercises the
+  portable path handling. Passing platform CI is evidence for the tests that
+  ran, not a claim of full browser or security parity.
+- CI adds no runtime dependency and uses least-privilege `contents: read`
+  permissions with third-party actions pinned to immutable commit SHAs. The
+  only test dependency is Playwright, pinned in `.github/requirements-ci.txt`.
+
 ## Non-goals
 
 Cloud sync, accounts, real-time collaboration, AI writing, WYSIWYG editing,

@@ -19,7 +19,7 @@ import projects
 class ServerTestBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.workspace = Path(self.tmp.name)
+        self.workspace = Path(self.tmp.name).resolve()
         self.server = app.make_server(self.workspace, "127.0.0.1", 0)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -366,7 +366,7 @@ class AuthTests(unittest.TestCase):
 class ProjectStorageTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -392,6 +392,18 @@ class ProjectStorageTests(unittest.TestCase):
         project = projects.create_project(self.root, "Ids")
         with self.assertRaises(projects.ProjectError):
             projects.read_snapshot(self.root, project["slug"], "../../x")
+
+    def test_history_accepts_collision_suffix(self):
+        project = projects.create_project(self.root, "Collision")
+        slug = project["slug"]
+        history = self.root / slug / projects.HISTORY_DIR
+        snapshot_id = "20260101-000000-000-1"
+        (history / ("%s.fountain" % snapshot_id)).write_text(
+            "Old.\n", encoding="utf-8")
+        ids = [item["id"] for item in projects.list_history(self.root, slug)]
+        self.assertIn(snapshot_id, ids)
+        self.assertEqual(
+            projects.read_snapshot(self.root, slug, snapshot_id), "Old.\n")
 
     def test_note_path_validation(self):
         project = projects.create_project(self.root, "NotePaths")

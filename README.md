@@ -1,5 +1,7 @@
 # lerqio
 
+[![CI](https://github.com/abengkris/lerqio/actions/workflows/ci.yml/badge.svg)](https://github.com/abengkris/lerqio/actions/workflows/ci.yml)
+
 A local-first screenplay editor for the [Fountain](https://fountain.io) format.
 Write in plain text, preview formatted pages live, check your structure, and
 export to HTML, Final Draft (`.fdx`), or `.fountain`. No accounts, no cloud,
@@ -88,18 +90,63 @@ itself stays Python stdlib only).
 
 ## Tests
 
+The application and non-browser tests are Python 3.9+ and need no third-party
+packages. Browser tests use Playwright and Chromium; the CI-only Playwright
+pin lives in `.github/requirements-ci.txt`.
+
+Run the suite locally (browser test classes skip if Playwright or Chromium is
+unavailable):
+
 ```bash
 python3 -m unittest discover tests
 ```
 
-126 tests cover the parser (against the reference implementation's fixtures),
+Run the complete local quality gate, which requires the browser tests:
+
+```bash
+python3 -m py_compile app.py projects.py fountain.py fdx.py
+node --check web/app.js
+node --check web/sw.js
+LERQIO_REQUIRE_BROWSER_TESTS=1 python3 -m unittest discover tests
+```
+
+To install the browser test dependencies locally:
+
+```bash
+python3 -m pip install -r .github/requirements-ci.txt
+python3 -m playwright install --with-deps chromium
+```
+
+128 tests cover the parser (against the reference implementation's fixtures),
 pagination, HTML rendering, FDX export, outline extraction, note storage and
 path safety, filesystem boundary/TOCTOU hardening, Notes autosave/recovery and
 screenplay autosave concurrency in a real browser, project storage, the HTTP
-API, the LAN token gate, and served brand assets. The browser tests use
-Playwright and Chromium; they skip cleanly when those are unavailable. Set
-`LERQIO_REQUIRE_BROWSER_TESTS=1` in CI to fail instead of skipping, and
-`LERQIO_CHROMIUM=/path/to/chrome` to select a browser binary explicitly.
+API, the LAN token gate, and served brand assets. `LERQIO_REQUIRE_BROWSER_TESTS=1`
+makes missing Playwright or Chromium fail instead of skipping;
+`LERQIO_CHROMIUM=/path/to/chrome` selects a browser binary explicitly.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pull requests targeting `main`, pushes to
+`main`, and manual workflow dispatch. The workflow has four job groups:
+
+- **JavaScript syntax** — Node.js 24 validates `web/app.js` and `web/sw.js`.
+- **Python unit tests** — Python 3.9 and 3.14 on Ubuntu 24.04 and Windows,
+  plus Python 3.14 on macOS for POSIX filesystem compatibility, run
+  `py_compile` plus the non-browser test suite. The filesystem security module
+  is included automatically when present.
+- **Filesystem security** — Linux runs the storage/symlink security tests and
+  the full filesystem security regression module when present.
+- **Browser tests** — Ubuntu 24.04 with Python 3.14, Playwright 1.66.1, Chromium, and
+  required system dependencies runs the full suite with
+  `LERQIO_REQUIRE_BROWSER_TESTS=1`; missing browser support fails the job.
+  Logs, screenshots, and Playwright traces from failed browser tests upload as
+  workflow artifacts.
+
+Browser tests and artifact capture run on Linux. The macOS and Windows jobs
+cover non-browser filesystem and API behavior; passing CI on a platform is
+evidence for the tests that ran, not a claim of full browser or security parity
+across every platform.
 
 ## Docs
 
