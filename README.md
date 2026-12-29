@@ -110,7 +110,7 @@ python3 -m pip install -r .github/requirements-ci.txt
 python3 -m playwright install --with-deps chromium
 ```
 
-105 tests cover the parser (against the reference implementation's fixtures),
+106 tests cover the parser (against the reference implementation's fixtures),
 pagination, HTML rendering, FDX export, outline extraction, note storage and
 path safety, Notes autosave/recovery and screenplay autosave concurrency in a
 real browser, project storage, the HTTP API, the LAN token gate, and served

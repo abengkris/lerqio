@@ -342,7 +342,7 @@ def save_note(root: Path, slug: str, category: str, entry: str,
 # History snapshots
 # ---------------------------------------------------------------------------
 
-SNAPSHOT_RE = re.compile(r"^(\d{8}-\d{6}-\d{3})\.fountain$")
+SNAPSHOT_RE = re.compile(r"^(\d{8}-\d{6}-\d{3})(?:-\d+)?\.fountain$")
 
 
 def _snapshot(folder: Path, text: str) -> Optional[str]:
