@@ -4,10 +4,10 @@
 
 - CI: add GitHub Actions workflow for pull requests to `main`, pushes to
   `main`, and manual dispatch. It runs JavaScript syntax checks, Python 3.9 and
-  3.14 unit/compile checks on Ubuntu, macOS, and Windows, Linux filesystem
-  security tests, and the full Playwright/Chromium browser suite with
-  mandatory browser execution; failed browser tests upload logs, screenshots,
-  and Playwright traces.
+  3.14 unit/compile checks on Ubuntu and Windows, Python 3.14 on macOS, Linux
+  filesystem security tests, and the full Playwright/Chromium browser suite
+  with mandatory browser execution; failed browser tests upload logs,
+  screenshots, and Playwright traces.
 - History: accept collision-suffixed snapshot IDs so rapid saves stay visible
   and capped at the intended limit.
 - Tests: resolve temporary workspaces so path checks match runtime behavior on

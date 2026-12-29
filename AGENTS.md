@@ -91,7 +91,8 @@ python3 assets/brand/build/generate-assets.py   # regenerate brand assets (optio
   uploads `artifacts/` (test log, screenshots, Playwright traces) on failure.
   Set `LERQIO_BROWSER_ARTIFACTS` locally to exercise artifact capture.
 - The Python matrix covers the minimum and current supported Python versions
-  on Ubuntu, macOS, and Windows. The dedicated Linux filesystem security job
+  on Ubuntu and Windows, plus current Python on macOS for POSIX filesystem
+  compatibility. The dedicated Linux filesystem security job
   runs current storage security tests plus `tests/test_filesystem_security.py`
   when that module is present.
 - Pin GitHub Actions to immutable commit SHAs, keep workflow permissions at

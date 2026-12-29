@@ -158,9 +158,9 @@ Create project → write in the editor → live preview → read scenes/stats/ch
   with `LERQIO_REQUIRE_BROWSER_TESTS=1` so missing browser support fails rather
   than skipping. Browser failure logs, screenshots, and Playwright traces are
   uploaded as workflow artifacts.
-- Python 3.9 and 3.14 unit jobs run on Ubuntu, macOS, and Windows, alongside
+- Python 3.9 and 3.14 unit jobs run on Ubuntu and Windows, alongside
   `py_compile`, JavaScript syntax checks, and a dedicated Linux filesystem
-  security job. macOS tests POSIX filesystem behavior; Windows exercises the
+  security job; macOS runs Python 3.14 to exercise POSIX filesystem behavior. macOS tests POSIX filesystem behavior; Windows exercises the
   portable path handling. Passing platform CI is evidence for the tests that
   ran, not a claim of full browser or security parity.
 - CI adds no runtime dependency and uses least-privilege `contents: read`
