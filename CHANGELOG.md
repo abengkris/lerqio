@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Notes autosave: serialize writes with revision tracking, recover unsaved
+  drafts from versioned localStorage entries, flush before note/project
+  switches, and reject symlinked note paths.
 - Official brand identity: geometric Scene Mark (screenplay page + play
   triangle), outlined Instrument Serif wordmark, horizontal/stacked/symbol
   lockups, monochrome and reversed variants, favicon/ICO, PWA and Apple touch

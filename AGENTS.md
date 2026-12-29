@@ -71,6 +71,9 @@ python3 assets/brand/build/generate-assets.py   # regenerate brand assets (optio
   implementation and must stay in sync with the ported rules.
 - Changing `fdx.py` requires `tests/test_fdx.py` (XML well-formedness).
 - Changing `app.py` or `projects.py` requires `tests/test_app.py`.
+- Notes autosave/recovery browser tests live in `tests/test_notes.py` and use
+  Playwright + Chromium when available; set `LERQIO_REQUIRE_BROWSER_TESTS=1`
+  to fail instead of skipping.
 - Run `python3 -m unittest discover tests` before finishing.
 ## Do not add without being asked
 

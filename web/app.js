@@ -21,8 +21,15 @@
     noteEntry: null,
     noteSaved: '',
     noteDirty: false,
+    noteRevision: 0,
+    noteSavedRevision: 0,
     noteTimer: null,
   };
+
+  let noteSaveLoop = null;
+  let noteSaveRequested = false;
+  let noteSaveQuiet = true;
+  let noteLoadToken = 0;
 
   const NOTE_LABELS = {
     bible: 'Bible',
@@ -113,6 +120,67 @@
     return `lerqio:draft:${slug}`;
   }
 
+  function noteDraftKey(slug, category, entry) {
+    return `lerqio:note-draft:${slug}:${category}:${entry}`;
+  }
+
+  function readNoteDraft(key) {
+    const raw = storageGet(key);
+    if (raw === null) return null;
+    try {
+      const data = JSON.parse(raw);
+      if (data && data.v === 1 && typeof data.text === 'string') {
+        return data.text;
+      }
+    } catch (err) {
+      // Fall through and discard unrecognised draft data.
+    }
+    storageRemove(key);
+    return null;
+  }
+
+  function writeNoteDraft(key, text) {
+    storageSet(key, JSON.stringify({ v: 1, text }));
+  }
+
+  function removeNoteDrafts(slug) {
+    const prefix = `lerqio:note-draft:${slug}:`;
+    try {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith(prefix)) keys.push(key);
+      }
+      keys.forEach((key) => localStorage.removeItem(key));
+    } catch (err) {
+      // Ignore inaccessible local storage.
+    }
+  }
+
+  function storageGet(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function storageSet(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch (err) {
+      // Notes still save to the server when local storage is unavailable.
+    }
+  }
+
+  function storageRemove(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch (err) {
+      // Ignore inaccessible local storage.
+    }
+  }
+
   function updateTitle() {
     const project = state.projects.find((p) => p.slug === state.current);
     const name = project ? project.title : 'No project';
@@ -160,8 +228,15 @@
     if (state.dirty && state.current) {
       await saveNow(true);
     }
+    if (state.current &&
+        (els.notesDialog.open || state.noteDirty || noteSaveLoop)) {
+      await saveNote(true);
+      if (state.noteDirty) {
+        toast('Note draft kept; save failed');
+      }
+    }
+    noteLoadToken += 1;
     if (els.notesDialog.open) {
-      if (state.noteDirty) await saveNote(true);
       els.notesDialog.close();
     }
     const project = await api(`/api/projects/${slug}`);
@@ -173,6 +248,11 @@
     state.noteEntry = null;
     state.noteSaved = '';
     state.noteDirty = false;
+    state.noteRevision = 0;
+    state.noteSavedRevision = 0;
+    els.noteText.value = '';
+    els.noteText.disabled = true;
+    setNoteStatus('');
 
     // Prefer an unsaved local draft if it differs from the saved file.
     const local = localStorage.getItem(localStorageKey(slug));
@@ -274,7 +354,10 @@
       toast('Could not save the script before deleting');
       return;
     }
-    if (state.noteDirty) await saveNote(true);
+    if (state.current &&
+        (els.notesDialog.open || state.noteDirty || noteSaveLoop)) {
+      await saveNote(true);
+    }
     if (state.noteDirty) {
       toast('Could not save notes before deleting');
       return;
@@ -286,6 +369,7 @@
       return;
     }
     localStorage.removeItem(localStorageKey(slug));
+    removeNoteDrafts(slug);
     els.deleteDialog.close();
     state.current = null;
     state.script = '';
@@ -295,6 +379,11 @@
     state.noteEntry = null;
     state.noteSaved = '';
     state.noteDirty = false;
+    state.noteRevision = 0;
+    state.noteSavedRevision = 0;
+    els.noteText.value = '';
+    els.noteText.disabled = true;
+    setNoteStatus('');
     clearProjectView();
     updateTitle();
     updateProjectActions();
@@ -609,11 +698,13 @@
   }
 
   async function openNotes() {
-    if (!state.current) return;
+    const slug = state.current;
+    if (!slug) return;
     els.notesDialog.showModal();
     setNoteStatus('');
     try {
-      const data = await api(`/api/projects/${state.current}/notes`);
+      const data = await api(`/api/projects/${slug}/notes`);
+      if (!els.notesDialog.open || state.current !== slug) return;
       state.notes = data.categories || [];
       const previous = state.noteCategory && state.notes.some(
         (cat) => cat.name === state.noteCategory &&
@@ -626,60 +717,188 @@
         if (first) await selectNote(first.name, first.entries[0].name);
       }
     } catch (err) {
-      toast(err.message);
+      if (state.current === slug) toast(err.message);
     }
   }
 
   async function selectNote(category, entry) {
-    if (state.noteDirty) await saveNote(true);
-    state.noteCategory = category;
-    state.noteEntry = entry;
-    if (!state.current) return;
+    const slug = state.current;
+    if (!slug) return;
+    const sameNote = category === state.noteCategory &&
+      entry === state.noteEntry;
+
+    if (state.noteDirty || noteSaveLoop) {
+      await saveNote(true);
+      if (state.current !== slug) return;
+      if (state.noteDirty) {
+        setNoteStatus('Save failed', 'error');
+        if (!sameNote) toast('Could not save note before switching');
+        return;
+      }
+    }
+
+    const token = ++noteLoadToken;
+    els.noteText.disabled = true;
     let text = '';
     try {
-      const data = await api(`/api/projects/${state.current}/notes/${category}/${entry}`);
+      const data = await api(`/api/projects/${slug}/notes/${category}/${entry}`);
       text = data.text || '';
     } catch (err) {
-      toast(err.message);
+      if (token === noteLoadToken && state.current === slug) {
+        els.noteText.disabled = false;
+        setNoteStatus('Could not load note', 'error');
+        toast(err.message);
+      }
       return;
     }
+
+    if (token !== noteLoadToken || state.current !== slug ||
+        !els.notesDialog.open) {
+      return;
+    }
+
+    state.noteCategory = category;
+    state.noteEntry = entry;
+    const key = noteDraftKey(slug, category, entry);
+    const local = readNoteDraft(key);
+    const restored = local !== null && local !== text;
+
     els.noteText.disabled = false;
-    els.noteText.value = text;
+    els.noteText.value = restored ? local : text;
     state.noteSaved = text;
-    state.noteDirty = false;
-    setNoteStatus(text ? '' : 'Empty note');
+    state.noteRevision = restored ? 1 : 0;
+    state.noteSavedRevision = 0;
+    state.noteDirty = restored;
+    if (restored) {
+      setNoteStatus('Restored unsaved draft', 'warn');
+    } else {
+      if (local !== null) storageRemove(key);
+      setNoteStatus(text ? '' : 'Empty note');
+    }
     renderNotesList();
     els.noteText.focus();
   }
 
   function onNoteInput() {
-    state.noteDirty = true;
-    setNoteStatus('Unsaved…', 'warn');
-    clearTimeout(state.noteTimer);
-    state.noteTimer = setTimeout(() => saveNote(true), 800);
+    if (!state.current || !state.noteCategory || !state.noteEntry) return;
+    const text = els.noteText.value;
+    state.noteRevision += 1;
+    state.noteDirty = text !== state.noteSaved;
+    writeNoteDraft(noteDraftKey(state.current, state.noteCategory,
+      state.noteEntry), text);
+    if (state.noteDirty) {
+      setNoteStatus('Unsaved…', 'warn');
+      scheduleNoteSave();
+    } else if (noteSaveLoop) {
+      // An in-flight save may persist older text; queue this matching content
+      // to be persisted after it finishes.
+      noteSaveRequested = true;
+    } else {
+      clearTimeout(state.noteTimer);
+      state.noteTimer = null;
+      storageRemove(noteDraftKey(state.current, state.noteCategory,
+        state.noteEntry));
+      setNoteStatus('Saved', 'ok');
+    }
   }
 
-  async function saveNote(quiet = false) {
-    if (!state.current || !state.noteCategory || !state.noteEntry) return;
+  function scheduleNoteSave() {
     clearTimeout(state.noteTimer);
+    state.noteTimer = setTimeout(() => {
+      state.noteTimer = null;
+      saveNote(true);
+    }, 800);
+  }
+
+  async function saveNoteLatest(quiet) {
+    const slug = state.current;
+    const category = state.noteCategory;
+    const entry = state.noteEntry;
+    if (!slug || !category || !entry) return;
+    const revision = state.noteRevision;
     const text = els.noteText.value;
-    if (!state.noteDirty && text === state.noteSaved) {
-      if (!quiet) toast('Nothing to save');
+    if (text === state.noteSaved) {
+      state.noteSavedRevision = Math.max(state.noteSavedRevision, revision);
+      state.noteDirty = false;
+      const key = noteDraftKey(slug, category, entry);
+      if (readNoteDraft(key) === text) storageRemove(key);
       return;
     }
+    state.noteDirty = true;
     try {
-      await api(`/api/projects/${state.current}/notes/${state.noteCategory}/${state.noteEntry}`, {
+      await api(`/api/projects/${slug}/notes/${category}/${entry}`, {
         method: 'PUT',
         body: { text },
       });
-      state.noteSaved = text;
-      state.noteDirty = false;
-      setNoteStatus('Saved', 'ok');
-      if (!quiet) toast('Note saved');
+      const current = slug === state.current &&
+        category === state.noteCategory && entry === state.noteEntry;
+      if (current) {
+        if (revision >= state.noteSavedRevision) {
+          state.noteSaved = text;
+          state.noteSavedRevision = revision;
+        }
+        if (els.noteText.value === state.noteSaved) {
+          state.noteSavedRevision = state.noteRevision;
+          state.noteDirty = false;
+          setNoteStatus('Saved', 'ok');
+          if (!quiet) toast('Note saved');
+        } else {
+          state.noteDirty = true;
+          setNoteStatus('Unsaved…', 'warn');
+          if (!noteSaveRequested && !state.noteTimer) scheduleNoteSave();
+        }
+      }
+      const key = noteDraftKey(slug, category, entry);
+      if (readNoteDraft(key) === text) storageRemove(key);
     } catch (err) {
-      setNoteStatus('Save failed', 'error');
-      if (!quiet) toast(err.message);
+      const current = slug === state.current &&
+        category === state.noteCategory && entry === state.noteEntry;
+      if (current) {
+        state.noteDirty = els.noteText.value !== state.noteSaved;
+        if (state.noteDirty) {
+          setNoteStatus('Save failed', 'error');
+        } else {
+          setNoteStatus('Saved', 'ok');
+        }
+        if (!quiet) toast(err.message);
+      }
     }
+  }
+
+  async function drainNoteSaveQueue() {
+    while (noteSaveRequested) {
+      noteSaveRequested = false;
+      const quiet = noteSaveQuiet;
+      noteSaveQuiet = true;
+      await saveNoteLatest(quiet);
+    }
+  }
+
+  function saveNote(quiet = false) {
+    if (!state.current || !state.noteCategory || !state.noteEntry) {
+      return Promise.resolve();
+    }
+    clearTimeout(state.noteTimer);
+    state.noteTimer = null;
+    const text = els.noteText.value;
+    if (!state.noteDirty && text === state.noteSaved) {
+      if (noteSaveLoop) {
+        noteSaveRequested = true;
+        noteSaveQuiet = noteSaveQuiet && quiet;
+        return noteSaveLoop;
+      }
+      if (!quiet) toast('Nothing to save');
+      return Promise.resolve();
+    }
+    state.noteDirty = true;
+    noteSaveRequested = true;
+    noteSaveQuiet = noteSaveLoop ? (noteSaveQuiet && quiet) : quiet;
+    if (!noteSaveLoop) {
+      noteSaveLoop = drainNoteSaveQueue().finally(() => {
+        noteSaveLoop = null;
+      });
+    }
+    return noteSaveLoop;
   }
 
   // ---- wiring ----------------------------------------------------------
@@ -720,7 +939,11 @@
     els.notesBtn.addEventListener('click', openNotes);
     $('#close-notes').addEventListener('click', () => els.notesDialog.close());
     els.noteText.addEventListener('input', onNoteInput);
+    els.noteText.addEventListener('blur', () => {
+      if (state.noteDirty) saveNote(true);
+    });
     els.notesDialog.addEventListener('close', () => {
+      noteLoadToken += 1;
       if (state.noteDirty) saveNote(true);
     });
 
