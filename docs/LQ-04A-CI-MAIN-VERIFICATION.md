@@ -169,3 +169,26 @@ This baseline declares that:
 - Main branch CI is verified.
 - Quality gates are verified.
 - Regression suite passed.
+
+## Post-Merge Verification — PR #6
+
+- Verification date: `2026-12-29` (GitHub metadata: PR #6 merged at
+  `2026-12-29T15:07:57Z`; main CI run `52548726389` completed at
+  `2026-12-29T15:09:14Z`)
+- PR #6: [abengkris/lerqio#6](https://github.com/abengkris/lerqio/pull/6)
+- PR #6 status: `MERGED` (`closed`, `merged=true`)
+- Merge commit SHA: `cca3507af569f09431beb940e940883c6d2e9e61`
+- Post-merge `main` HEAD: `cca3507af569f09431beb940e940883c6d2e9e61`
+- Main CI run: [52548726389](https://github.com/abengkris/lerqio/actions/runs/52548726389)
+- Main CI tested SHA: `cca3507af569f09431beb940e940883c6d2e9e61`
+- Main CI result: `completed` / `success` — 8/8 checks successful, 0 failed,
+  0 skipped, 0 cancelled
+
+The original LQ-04A baseline SHA in the sections above remains
+`2cd381e066aa36282dd726283e719dd8253f6966` with CI run `52527180981`
+(8/8 successful). That historical baseline is unchanged because it records the
+exact commit verified during the initial LQ-04A verification. The post-merge
+repository state is `main` at
+`cca3507af569f09431beb940e940883c6d2e9e61`, which adds the LQ-04A verification
+documentation merged via PR #6 and is verified by main CI run `52548726389`
+(8/8 successful).
