@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Autosave: serialize screenplay saves, coalesce triggers, and keep newer
+  edits and localStorage drafts dirty until the latest revision is persisted.
 - Official brand identity: geometric Scene Mark (screenplay page + play
   triangle), outlined Instrument Serif wordmark, horizontal/stacked/symbol
   lockups, monochrome and reversed variants, favicon/ICO, PWA and Apple touch

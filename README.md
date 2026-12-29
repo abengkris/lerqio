@@ -13,7 +13,7 @@ lerqio/
   projects.py       Workspace, projects, notes, history snapshots
   web/              Browser UI (vanilla HTML/CSS/JS, installable PWA)
   assets/brand/     Logo, icon, and social assets + regeneration script
-  tests/            unittest suite (stdlib only)
+  tests/            unittest suite; browser autosave tests need Playwright
   docs/             Format support and export notes
 ```
 
@@ -84,9 +84,11 @@ itself stays Python stdlib only).
 python3 -m unittest discover tests
 ```
 
-86 tests cover the parser (against the reference implementation's fixtures),
+92 tests cover the parser (against the reference implementation's fixtures),
 pagination, HTML rendering, FDX export, outline extraction, note storage,
-project storage, the HTTP API, the LAN token gate, and served brand assets.
+project storage, the HTTP API, the LAN token gate, served brand assets, and
+browser autosave concurrency. The browser tests use Playwright and Chromium;
+they are skipped when those are not installed.
 
 ## Docs
 
