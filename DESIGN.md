@@ -103,7 +103,27 @@ Create project → write in the editor → live preview → read scenes/stats/ch
   categories: `bible`, `characters`, `world`, `research`. `overview` is the
   default entry; any extra `.md` file in a category folder is listed.
 - Notes never reach the parser and never modify the script. They autosave with
-  the same 800ms debounce, are not snapshotted, and are not exported.
+  the same 800ms debounce and also save on blur, dialog close, tab hide, and
+  page hide. Notes are not snapshotted and are not exported.
+- Notes saves are serialized. Each request captures the project, category/file,
+  editor revision, and text; a response only marks the current note saved when
+  the editor still matches the persisted text. Save triggers received during
+  an in-flight request are coalesced into one follow-up save of the latest
+  revision.
+- Note drafts are stored per project and category/file in `localStorage` as
+  versioned JSON. Drafts restore when a note is selected after an interrupted
+  save or reload. A successful save clears only a draft whose text matches the
+  persisted text. Malformed or inaccessible local storage is ignored without
+  blocking server saves.
+- Switching notes flushes pending saves first; a failed save keeps the current
+  note and draft instead of switching. Switching projects flushes pending
+  Notes saves and keeps a failed draft recoverable.
+- Note path resolution rejects symlinked notes directories, category
+  directories, and Markdown files, and requires all note operations to stay
+  inside the project's `notes/` directory. Concurrent symlink swaps between
+  validation and file I/O are outside the current hardening and would require
+  a separate directory-fd/`O_NOFOLLOW` change if hostile local processes are
+  part of the threat model.
 - The Outline panel is derived from the script on every render: Section
   Headings (indented by depth, clamped 1-4) and Synopses in document order.
   Nothing is stored for it.

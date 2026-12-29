@@ -13,7 +13,7 @@ lerqio/
   projects.py       Workspace, projects, notes, history snapshots
   web/              Browser UI (vanilla HTML/CSS/JS, installable PWA)
   assets/brand/     Logo, icon, and social assets + regeneration script
-  tests/            unittest suite; browser autosave tests need Playwright
+  tests/            unittest suite; autosave/Notes browser tests need Playwright
   docs/             Format support and export notes
 ```
 
@@ -38,7 +38,8 @@ requests without the token are rejected.
 4. **Scenes / Info** — jump to scene headings, read page and minute estimates,
    character and location counts, and structural checks.
 5. **Notes** — keep a bible, character, world, and research notes per project.
-   Notes are plain text files under `notes/`, autosaved like the script.
+   Notes are plain text files under `notes/`, autosaved like the script with
+   recoverable local drafts if a save is interrupted.
 6. **Rename / Delete** — use the buttons under the project list. Renaming
    changes the display title only (the folder slug stays put). Deleting moves
    the whole project folder to `<workspace>/trash/<slug>-<timestamp>/`; it
@@ -84,11 +85,14 @@ itself stays Python stdlib only).
 python3 -m unittest discover tests
 ```
 
-92 tests cover the parser (against the reference implementation's fixtures),
-pagination, HTML rendering, FDX export, outline extraction, note storage,
-project storage, the HTTP API, the LAN token gate, served brand assets, and
-browser autosave concurrency. The browser tests use Playwright and Chromium;
-they are skipped when those are not installed.
+105 tests cover the parser (against the reference implementation's fixtures),
+pagination, HTML rendering, FDX export, outline extraction, note storage and
+path safety, Notes autosave/recovery and screenplay autosave concurrency in a
+real browser, project storage, the HTTP API, the LAN token gate, and served
+brand assets. The browser tests use Playwright and Chromium; they skip cleanly
+when those are unavailable. Set `LERQIO_REQUIRE_BROWSER_TESTS=1` in CI to fail
+instead of skipping, and `LERQIO_CHROMIUM=/path/to/chrome` to select a browser
+binary explicitly.
 
 ## Docs
 

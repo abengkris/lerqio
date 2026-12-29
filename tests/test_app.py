@@ -5,6 +5,7 @@ Starts a real server on an ephemeral port with a temporary workspace.
 
 import http.client
 import json
+import os
 import struct
 import tempfile
 import threading
@@ -413,6 +414,74 @@ class ProjectStorageTests(unittest.TestCase):
         path = self.root / slug / projects.NOTES_DIR / "bible" / "overview.md"
         self.assertTrue(path.is_file())
         self.assertEqual(path.read_text(encoding="utf-8"), "Hello.")
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks unavailable")
+    def test_symlinked_notes_directory_rejected(self):
+        project = projects.create_project(self.root, "NotesLink")
+        slug = project["slug"]
+        outside = self.root / "outside-notes"
+        outside.mkdir()
+        try:
+            os.symlink(outside, self.root / slug / projects.NOTES_DIR)
+        except OSError as exc:
+            self.skipTest("cannot create symlink: %s" % exc)
+        with self.assertRaises(projects.ProjectError):
+            projects.list_notes(self.root, slug)
+        with self.assertRaises(projects.ProjectError):
+            projects.save_note(self.root, slug, "bible", "overview", "nope")
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks unavailable")
+    def test_symlinked_note_category_rejected(self):
+        project = projects.create_project(self.root, "CategoryLink")
+        slug = project["slug"]
+        outside = self.root / "outside-category"
+        outside.mkdir()
+        target = outside / "overview.md"
+        target.write_text("outside", encoding="utf-8")
+        notes = self.root / slug / projects.NOTES_DIR
+        notes.mkdir()
+        try:
+            os.symlink(outside, notes / "characters")
+        except OSError as exc:
+            self.skipTest("cannot create symlink: %s" % exc)
+        with self.assertRaises(projects.ProjectError):
+            projects.read_note(self.root, slug, "characters", "overview")
+        with self.assertRaises(projects.ProjectError):
+            projects.save_note(self.root, slug, "characters", "overview", "nope")
+        with self.assertRaises(projects.ProjectError):
+            projects.list_notes(self.root, slug)
+        self.assertEqual(target.read_text(encoding="utf-8"), "outside")
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks unavailable")
+    def test_symlinked_note_file_rejected(self):
+        project = projects.create_project(self.root, "FileLink")
+        slug = project["slug"]
+        outside = self.root / "outside-file.md"
+        outside.write_text("outside", encoding="utf-8")
+        category = self.root / slug / projects.NOTES_DIR / "characters"
+        category.mkdir(parents=True)
+        try:
+            os.symlink(outside, category / "overview.md")
+        except OSError as exc:
+            self.skipTest("cannot create symlink: %s" % exc)
+        with self.assertRaises(projects.ProjectError):
+            projects.read_note(self.root, slug, "characters", "overview")
+        with self.assertRaises(projects.ProjectError):
+            projects.save_note(self.root, slug, "characters", "overview", "nope")
+        listed = projects.list_notes(self.root, slug)
+        characters = [c for c in listed if c["name"] == "characters"][0]
+        self.assertEqual([e["name"] for e in characters["entries"]],
+                         [projects.DEFAULT_NOTE])
+        self.assertEqual(outside.read_text(encoding="utf-8"), "outside")
+
+    def test_note_category_path_must_be_directory(self):
+        project = projects.create_project(self.root, "CategoryFile")
+        slug = project["slug"]
+        notes = self.root / slug / projects.NOTES_DIR
+        notes.mkdir()
+        (notes / "world").write_text("not a directory", encoding="utf-8")
+        with self.assertRaises(projects.ProjectError):
+            projects.save_note(self.root, slug, "world", "overview", "x")
 
 
 if __name__ == "__main__":

@@ -247,23 +247,39 @@ def delete_project(root: Path, slug: str) -> None:
 # Notes
 # ---------------------------------------------------------------------------
 
-def _notes_folder(root: Path, slug: str) -> Path:
+def _notes_root(root: Path, slug: str) -> Path:
     folder = project_dir(root, slug)
     if not (folder / SCRIPT_FILE).exists():
         raise ProjectError("Project not found: %s" % slug, 404)
-    return folder / NOTES_DIR
+    notes = folder / NOTES_DIR
+    if notes.resolve() != notes:
+        raise ProjectError("Unsafe notes directory", 400)
+    if notes.exists() and not notes.is_dir():
+        raise ProjectError("Notes path is not a directory", 400)
+    return notes
+
+
+def _note_category_dir(root: Path, slug: str, category: str) -> Path:
+    if category not in NOTE_CATEGORIES:
+        raise ProjectError("Unknown note category: %r" % category, 400)
+    base = _notes_root(root, slug) / category
+    if base.resolve() != base:
+        raise ProjectError("Unsafe note category: %r" % category, 400)
+    if base.exists() and not base.is_dir():
+        raise ProjectError("Note category is not a directory: %r" % category, 400)
+    return base
 
 
 def _note_path(root: Path, slug: str, category: str, entry: str) -> Path:
     """Resolve notes/<category>/<entry>.md, rejecting anything outside it."""
-    if category not in NOTE_CATEGORIES:
-        raise ProjectError("Unknown note category: %r" % category, 400)
     if not SLUG_RE.match(entry or ""):
         raise ProjectError("Invalid note name: %r" % entry, 400)
-    base = (_notes_folder(root, slug) / category).resolve()
-    path = (base / (entry + NOTE_SUFFIX)).resolve()
-    if path.parent != base:
+    base = _note_category_dir(root, slug, category)
+    path = base / (entry + NOTE_SUFFIX)
+    if path.resolve() != path or path.parent != base:
         raise ProjectError("Invalid note path", 400)
+    if path.exists() and not path.is_file():
+        raise ProjectError("Note path is not a file", 400)
     return path
 
 
@@ -278,18 +294,24 @@ def _note_entry(path: Path) -> dict:
 
 
 def list_notes(root: Path, slug: str) -> List[dict]:
-    notes = _notes_folder(root, slug)
+    notes = _notes_root(root, slug)
     categories = []
     for category in NOTE_CATEGORIES:
         entries = []
-        base = notes / category
+        base = _note_category_dir(root, slug, category)
         if base.is_dir():
             for path in sorted(base.iterdir(), key=lambda p: p.name.lower()):
-                if path.suffix != NOTE_SUFFIX or not path.is_file():
+                if path.suffix != NOTE_SUFFIX:
                     continue
                 if not SLUG_RE.match(path.stem):
                     continue
-                entries.append(_note_entry(path))
+                try:
+                    checked = _note_path(root, slug, category, path.stem)
+                except ProjectError:
+                    continue
+                if not checked.is_file():
+                    continue
+                entries.append(_note_entry(checked))
         if not any(item["name"] == DEFAULT_NOTE for item in entries):
             entries.insert(0, {"name": DEFAULT_NOTE, "size": 0, "updated": ""})
         categories.append({"name": category, "entries": entries})

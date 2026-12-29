@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Notes autosave: serialize writes with revision tracking, recover unsaved
+  drafts from versioned localStorage entries, flush before note/project
+  switches, and reject symlinked note paths.
 - Autosave: serialize screenplay saves, coalesce triggers, and keep newer
   edits and localStorage drafts dirty until the latest revision is persisted.
 - Official brand identity: geometric Scene Mark (screenplay page + play
