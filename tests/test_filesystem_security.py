@@ -262,6 +262,19 @@ class FilesystemSecurityTests(unittest.TestCase):
             projects.save_script(self.workspace, slug, "Overwrite.\n")
         self.assertEqual(script.read_text(encoding="utf-8"), original)
 
+    def test_history_collision_suffix_is_listed_and_readable(self):
+        project = self.create()
+        slug = project["slug"]
+        history = self.project_path(slug) / projects.HISTORY_DIR
+        snapshot_id = "20260101-000000-000-1"
+        (history / ("%s.fountain" % snapshot_id)).write_text(
+            "Old.\n", encoding="utf-8")
+        ids = [item["id"] for item in projects.list_history(self.workspace, slug)]
+        self.assertIn(snapshot_id, ids)
+        self.assertEqual(
+            projects.read_snapshot(self.workspace, slug, snapshot_id),
+            "Old.\n")
+
     # -- notes ------------------------------------------------------------
 
     def test_note_file_directory_rejected(self):
