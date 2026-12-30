@@ -148,6 +148,16 @@
     storageSet(key, JSON.stringify({ v: 1, text }));
   }
 
+  let storageWarningLogged = false;
+
+  function warnStorageUnavailable() {
+    if (storageWarningLogged) return;
+    storageWarningLogged = true;
+    console.warn(
+      'Browser storage operation failed; local draft recovery may be unavailable.'
+    );
+  }
+
   function removeNoteDrafts(slug) {
     const prefix = `lerqio:note-draft:${slug}:`;
     try {
@@ -158,7 +168,7 @@
       }
       keys.forEach((key) => localStorage.removeItem(key));
     } catch (err) {
-      // Ignore inaccessible local storage.
+      warnStorageUnavailable();
     }
   }
 
@@ -166,6 +176,7 @@
     try {
       return localStorage.getItem(key);
     } catch (err) {
+      warnStorageUnavailable();
       return null;
     }
   }
@@ -174,7 +185,7 @@
     try {
       localStorage.setItem(key, value);
     } catch (err) {
-      // Notes still save to the server when local storage is unavailable.
+      warnStorageUnavailable();
     }
   }
 
@@ -182,7 +193,7 @@
     try {
       localStorage.removeItem(key);
     } catch (err) {
-      // Ignore inaccessible local storage.
+      warnStorageUnavailable();
     }
   }
 
@@ -262,13 +273,15 @@
     setNoteStatus('');
 
     // Prefer an unsaved local draft if it differs from the saved file.
-    const local = localStorage.getItem(localStorageKey(slug));
+    const draftKey = localStorageKey(slug);
+    const local = storageGet(draftKey);
     if (local !== null && local !== project.script) {
       els.editor.value = local;
       state.editorRevision = 1;
       state.dirty = true;
       setSaveStatus('Restored unsaved draft', 'warn');
     } else {
+      if (local !== null) storageRemove(draftKey);
       els.editor.value = project.script;
       setSaveStatus('Saved', 'ok');
     }
@@ -376,7 +389,7 @@
       toast(err.message);
       return;
     }
-    localStorage.removeItem(localStorageKey(slug));
+    storageRemove(localStorageKey(slug));
     removeNoteDrafts(slug);
     els.deleteDialog.close();
     state.current = null;
@@ -409,7 +422,7 @@
     state.editorRevision += 1;
     state.dirty = text !== state.script;
     if (state.current) {
-      localStorage.setItem(localStorageKey(state.current), text);
+      storageSet(localStorageKey(state.current), text);
     }
     if (state.dirty) {
       setSaveStatus('Unsaved…', 'warn');
@@ -467,10 +480,6 @@
           if (!saveRequested && !state.saveTimer) scheduleSave();
         }
       }
-      const key = localStorageKey(slug);
-      if (localStorage.getItem(key) === text) {
-        localStorage.removeItem(key);
-      }
     } catch (err) {
       if (slug === state.current) {
         state.dirty = els.editor.value !== state.script;
@@ -481,7 +490,10 @@
         }
         if (!quiet) toast(err.message);
       }
+      return;
     }
+    const key = localStorageKey(slug);
+    if (storageGet(key) === text) storageRemove(key);
   }
 
   async function drainSaveQueue() {

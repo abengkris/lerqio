@@ -117,13 +117,14 @@ python3 -m pip install -r .github/requirements-ci.txt
 python3 -m playwright install --with-deps chromium
 ```
 
-128 tests cover the parser (against the reference implementation's fixtures),
+134 tests cover the parser (against the reference implementation's fixtures),
 pagination, HTML rendering, FDX export, outline extraction, note storage and
 path safety, filesystem boundary/TOCTOU hardening, Notes autosave/recovery and
-screenplay autosave concurrency in a real browser, project storage, the HTTP
-API, the LAN token gate, and served brand assets. `LERQIO_REQUIRE_BROWSER_TESTS=1`
-makes missing Playwright or Chromium fail instead of skipping;
-`LERQIO_CHROMIUM=/path/to/chrome` selects a browser binary explicitly.
+screenplay autosave/storage reliability in a real browser, project storage, the
+HTTP API, the LAN token gate, and served brand assets.
+`LERQIO_REQUIRE_BROWSER_TESTS=1` makes missing Playwright or Chromium fail
+instead of skipping; `LERQIO_CHROMIUM=/path/to/chrome` selects a browser binary
+explicitly.
 
 ## Continuous integration
 
