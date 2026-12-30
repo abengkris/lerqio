@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -82,6 +83,8 @@ class AutosaveBrowserTests(unittest.TestCase):
         self.base = "http://127.0.0.1:%d" % self.port
         self.page = self.browser.new_page()
         self._trace_started = browser_artifacts.start(self.page)
+        self.page_errors = []
+        self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
         self.requests = []
         self.page.goto(self.base)
         self._wait_loaded(self.initial)
@@ -110,6 +113,21 @@ class AutosaveBrowserTests(unittest.TestCase):
     def _draft(self):
         return self.page.evaluate("(key) => localStorage.getItem(key)", self._key())
 
+    def _seed_draft(self, text, key=None):
+        self.page.evaluate(
+            "(args) => localStorage.setItem(args.key, args.value)",
+            {"key": key or self._key(), "value": text},
+        )
+
+    def _add_older_project(self, title="Other Project"):
+        other = projects.create_project(self.workspace, title, "QA")
+        old = time.time() - 60
+        script = self.workspace / other["slug"] / projects.SCRIPT_FILE
+        os.utime(script, (old, old))
+        self.page.reload()
+        self._wait_loaded(self.initial)
+        return other
+
     def _set_editor(self, text):
         self.page.fill("#editor", text)
 
@@ -119,8 +137,8 @@ class AutosaveBrowserTests(unittest.TestCase):
             arg=text,
         )
 
-    def _server_script(self):
-        url = "%s/api/projects/%s" % (self.base, self.slug)
+    def _server_script(self, slug=None):
+        url = "%s/api/projects/%s" % (self.base, slug or self.slug)
         with urllib.request.urlopen(url, timeout=5) as response:
             return json.loads(response.read().decode("utf-8"))["script"]
 
@@ -340,6 +358,167 @@ class AutosaveBrowserTests(unittest.TestCase):
         self.page.wait_for_function(
             "(key) => localStorage.getItem(key) === null", arg=self._key()
         )
+
+    def test_storage_read_failure_does_not_block_project_open(self):
+        stale = self.initial + "\nUnreadable draft.\n"
+        self._seed_draft(stale)
+        self.page.add_init_script(
+            """(() => {
+              const proto = Storage.prototype;
+              const original = proto.getItem;
+              proto.getItem = function (key) {
+                if (String(key).startsWith('lerqio:draft:')) {
+                  throw new Error('denied');
+                }
+                return original.call(this, key);
+              };
+            })();"""
+        )
+        self.page.reload()
+        self._wait_loaded(self.initial)
+        self._wait_status("Saved")
+        self.assertEqual(self.page.input_value("#editor"), self.initial)
+
+        updated = self.initial + "\nEdited without storage read.\n"
+        self._set_editor(updated)
+        self.page.click("#save-btn")
+        self._wait_status("Saved")
+        self.assertEqual(self._server_script(), updated)
+        self.assertEqual(self.page_errors, [])
+
+    def test_storage_write_failure_does_not_interrupt_autosave(self):
+        updated = self.initial + "\nAutosaved without storage.\n"
+        self.page.evaluate(
+            """() => {
+              const proto = Storage.prototype;
+              const original = proto.setItem;
+              proto.setItem = function (key, value) {
+                if (String(key).startsWith('lerqio:draft:')) {
+                  throw new Error('denied');
+                }
+                return original.call(this, key, value);
+              };
+            }"""
+        )
+        self._set_editor(updated)
+        self._wait_status("Unsaved…")
+        self.assertEqual(self.page.input_value("#editor"), updated)
+        self._wait_status("Saved")
+        self.assertEqual(self._server_script(), updated)
+        self.assertIsNone(self._draft())
+        self.assertEqual(self.page_errors, [])
+
+    def test_remove_failure_after_save_keeps_saved_result(self):
+        updated = self.initial + "\nSaved despite cleanup failure.\n"
+        self._set_editor(updated)
+        self.assertEqual(self._draft(), updated)
+        puts = []
+        self.page.on(
+            "request",
+            lambda request: puts.append(request)
+            if request.method == "PUT" and request.url.endswith("/script")
+            else None,
+        )
+        self.page.evaluate(
+            """() => {
+              const proto = Storage.prototype;
+              const original = proto.removeItem;
+              proto.removeItem = function (key) {
+                if (String(key).startsWith('lerqio:draft:')) {
+                  throw new Error('denied');
+                }
+                return original.call(this, key);
+              };
+            }"""
+        )
+        self.page.click("#save-btn")
+        self._wait_status("Saved")
+        self.page.wait_for_timeout(1000)
+        self.assertEqual(self._server_script(), updated)
+        self.assertEqual(len(puts), 1)
+        self.assertEqual(self._draft(), updated)
+        self.assertEqual(self.page_errors, [])
+
+    def test_remove_failure_after_delete_keeps_deletion_successful(self):
+        draft = self.initial + "\nDraft before delete.\n"
+        note_key = "lerqio:note-draft:%s:bible:overview" % self.slug
+        self._seed_draft(draft)
+        self._seed_draft('{"v": 1, "text": "Note draft"}', key=note_key)
+        self.page.evaluate(
+            """(draftKey) => {
+              const proto = Storage.prototype;
+              const original = proto.removeItem;
+              proto.removeItem = function (key) {
+                if (String(key) === draftKey) {
+                  throw new Error('denied');
+                }
+                return original.call(this, key);
+              };
+            }""",
+            self._key(),
+        )
+        self.page.click("#delete-project-btn")
+        self.page.wait_for_selector("#delete-dialog[open]")
+        self.page.click("#confirm-delete")
+        self.page.wait_for_function(
+            "() => document.querySelector('#editor').value === '' && "
+            "document.querySelector('#project-title').value === 'No project' && "
+            "document.querySelectorAll('.project-item').length === 0"
+        )
+        self.page.wait_for_function(
+            "(key) => localStorage.getItem(key) === null", arg=note_key
+        )
+        self.assertFalse(
+            self.page.locator("#delete-dialog").evaluate("(el) => el.open")
+        )
+        self.assertEqual(self._draft(), draft)
+        self.assertEqual(self.page_errors, [])
+        try:
+            urllib.request.urlopen(
+                "%s/api/projects/%s" % (self.base, self.slug), timeout=5
+            )
+        except urllib.error.HTTPError as err:
+            self.assertEqual(err.code, 404)
+            err.close()
+        else:
+            self.fail("deleted project should not be available")
+
+    def test_storage_unavailable_during_project_switch(self):
+        other = self._add_older_project()
+        self.page.evaluate(
+            """() => {
+              const proto = Storage.prototype;
+              proto.getItem = function () { throw new Error('denied'); };
+              proto.setItem = function () { throw new Error('denied'); };
+              proto.removeItem = function () { throw new Error('denied'); };
+            }"""
+        )
+        updated = self.initial + "\nFlushed during switch.\n"
+        self._set_editor(updated)
+        self.page.locator(".project-item", has_text="Other Project").click()
+        self.page.wait_for_function(
+            "(expected) => document.querySelector('#project-title').value === "
+            "'Other Project' && document.querySelector('#editor').value === expected",
+            arg=other["script"],
+        )
+        self._wait_status("Saved")
+        self.assertEqual(self._server_script(), updated)
+        self.assertNotIn(updated, self.page.input_value("#editor"))
+        self.assertEqual(self.page_errors, [])
+
+    def test_stale_draft_is_flagged_and_not_auto_saved_over_server(self):
+        newer = self.initial + "\nNewer server script.\n"
+        stale = self.initial + "\nStale local draft.\n"
+        projects.save_script(self.workspace, self.slug, newer, snapshot=True)
+        self._seed_draft(stale)
+        self.page.reload()
+        self._wait_loaded(stale)
+        self._wait_status("Restored unsaved draft")
+        self.assertEqual(self._server_script(), newer)
+        self.page.wait_for_timeout(1200)
+        self.assertEqual(self._server_script(), newer)
+        self.assertEqual(self.page.input_value("#editor"), stale)
+        self.assertEqual(self.page_errors, [])
 
 
 if __name__ == "__main__":
