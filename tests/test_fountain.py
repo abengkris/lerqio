@@ -4,6 +4,7 @@ Fixture files under tests/fixtures/ come from the MIT-licensed reference
 implementation (nyousefi/Fountain) and are used to verify ported behaviour.
 """
 
+import html.parser
 import unittest
 from pathlib import Path
 
@@ -556,6 +557,231 @@ class Lq08AParserTests(unittest.TestCase):
                 ("Action", "Next."),
             ],
         )
+
+
+class _TagCollector(html.parser.HTMLParser):
+    """Collect text and open/close events; flags mismatched tags."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.balanced = True
+        self.text = []
+
+    def handle_starttag(self, tag, attrs):
+        self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if not self.stack or self.stack[-1] != tag:
+            self.balanced = False
+            return
+        self.stack.pop()
+
+    def handle_data(self, data):
+        self.text.append(data)
+
+    def visible(self):
+        return "".join(self.text)
+
+
+class _Capture(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.text = []
+
+    def handle_data(self, data):
+        self.text.append(data)
+
+
+def html_text(fragment):
+    capture = _Capture()
+    capture.feed(fragment)
+    capture.close()
+    return "".join(capture.text)
+
+
+class InlineHtmlTests(unittest.TestCase):
+    STYLE_CASES = (
+        ("plain", "plain", "plain"),
+        ("*italic*", "<em>italic</em>", "italic"),
+        ("**bold**", "<strong>bold</strong>", "bold"),
+        ("***both***", "<strong><em>both</em></strong>", "both"),
+        ("_under_", "<u>under</u>", "under"),
+        (
+            "**bold *ital* bold**",
+            "<strong>bold </strong><strong><em>ital</em></strong>"
+            "<strong> bold</strong>",
+            "bold ital bold",
+        ),
+        (
+            "*ital **bold** ital*",
+            "<em>ital </em><strong><em>bold</em></strong><em> ital</em>",
+            "ital bold ital",
+        ),
+        (
+            "_an **italicized** word within an underlined phrase_",
+            "<u>an </u><strong><u>italicized</u></strong>"
+            "<u> word within an underlined phrase</u>",
+            "an italicized word within an underlined phrase",
+        ),
+        ("_**x**_", "<strong><u>x</u></strong>", "x"),
+        ("*_x_*", "<em><u>x</u></em>", "x"),
+        ("_***x***_", "<strong><em><u>x</u></em></strong>", "x"),
+        (
+            "*a* and *b*",
+            "<em>a</em> and <em>b</em>",
+            "a and b",
+        ),
+        (
+            "**a** and **b**",
+            "<strong>a</strong> and <strong>b</strong>",
+            "a and b",
+        ),
+    )
+
+    def test_style_rendering(self):
+        for source, expected, visible in self.STYLE_CASES:
+            with self.subTest(source=source):
+                rendered = fountain.inline(source)
+                self.assertEqual(rendered, expected)
+                self.assertEqual(html_text(rendered), visible)
+                collector = _TagCollector()
+                collector.feed(rendered)
+                collector.close()
+                self.assertTrue(collector.balanced)
+
+    def test_empty_and_unstyled_text_are_unwrapped(self):
+        self.assertEqual(fountain.inline(""), "")
+        self.assertEqual(fountain.inline("plain text"), "plain text")
+        self.assertEqual(fountain.inline("****x****"), "****x****")
+
+    def test_html_sensitive_characters_are_escaped_once(self):
+        self.assertEqual(fountain.inline("a & b"), "a &amp; b")
+        self.assertEqual(fountain.inline("a < b"), "a &lt; b")
+        self.assertEqual(fountain.inline("a > b"), "a &gt; b")
+        self.assertEqual(fountain.inline('say "hi"'), 'say "hi"')
+        self.assertEqual(fountain.inline("it's"), "it's")
+        self.assertEqual(
+            fountain.inline("*&<>*"), "<em>&amp;&lt;&gt;</em>")
+        self.assertEqual(
+            fountain.inline("**bold & <safe>**"),
+            "<strong>bold &amp; &lt;safe&gt;</strong>",
+        )
+
+    def test_original_ampersand_entity_is_escaped_not_double_decoded(self):
+        self.assertEqual(fountain.inline("&amp;"), "&amp;amp;")
+        self.assertEqual(html_text(fountain.inline("&amp;")), "&amp;")
+
+    def test_raw_html_is_neutralised(self):
+        rendered = fountain.inline("<script>alert(1)</script>")
+        self.assertNotIn("<script>", rendered)
+        self.assertEqual(rendered, "&lt;script&gt;alert(1)&lt;/script&gt;")
+        styled = fountain.inline("**<img src=x onerror=1>**")
+        self.assertNotIn("<img", styled)
+        self.assertIn("&lt;img", styled)
+
+    def test_escaped_delimiters_are_literal(self):
+        self.assertEqual(fountain.inline(r"\*not italic\*"), "*not italic*")
+        self.assertEqual(fountain.inline(r"\_not under\_"), "_not under_")
+        self.assertEqual(
+            fountain.inline(r"*\* & <b>\* &amp;*"),
+            "<em>* &amp; &lt;b&gt;* &amp;amp;</em>",
+        )
+        self.assertEqual(fountain.inline("snake_case_name"), "snake_case_name")
+        self.assertEqual(fountain.inline("* *"), "* *")
+
+    def test_hidden_spans_removed(self):
+        self.assertEqual(fountain.inline("A [[note]] B"), "A  B")
+        self.assertEqual(fountain.inline("A [[multi\nline]] B"), "A  B")
+        self.assertEqual(fountain.inline("A /* hidden */ B"), "A  B")
+        self.assertEqual(fountain.inline("A /* hidden\nmore */ B"), "A  B")
+        self.assertEqual(fountain.inline("A [[*x*]] B"), "A  B")
+        self.assertEqual(fountain.inline("A /* **x** */ B"), "A  B")
+        self.assertNotIn("[[", fountain.inline("A [[note]] B"))
+        self.assertNotIn("*/", fountain.inline("A /* note */ B"))
+
+    def test_unterminated_hidden_spans_stay_literal(self):
+        self.assertEqual(fountain.inline("A [[unclosed B"), "A [[unclosed B")
+        self.assertEqual(fountain.inline("A /* unclosed B"), "A /* unclosed B")
+        self.assertEqual(fountain.inline("A */ B"), "A */ B")
+
+    def test_whitespace_is_preserved(self):
+        self.assertEqual(fountain.inline("A [[n]]  B"), "A   B")
+        self.assertEqual(fountain.inline("  lead and trail  "),
+                         "  lead and trail  ")
+        self.assertEqual(fountain.inline(" "), " ")
+
+    def test_newlines_are_preserved_without_crossing_styles(self):
+        self.assertEqual(fountain.inline("line one\nline two"),
+                         "line one\nline two")
+        self.assertEqual(fountain.inline("*a*\n*b*"),
+                         "<em>a</em>\n<em>b</em>")
+        self.assertEqual(fountain.inline("**a\nb**"), "**a\nb**")
+        self.assertEqual(fountain.inline("**bold**\n*two*"),
+                         "<strong>bold</strong>\n<em>two</em>")
+
+    def test_empty_visible_content(self):
+        self.assertEqual(fountain.inline("[[note]]"), "")
+        self.assertEqual(fountain.inline("/* hidden */"), "")
+
+    def test_html_matches_tokenizer_visible_text(self):
+        sources = [case[0] for case in self.STYLE_CASES] + [
+            "A [[note]] B",
+            "A /* x */ B",
+            r"\*a\* & <b>",
+            "line\u00a0*em* & more",
+            "**a\nb**",
+            "  spaced  ",
+            "*_x_* and _***y***_",
+        ]
+        for source in sources:
+            with self.subTest(source=source):
+                runs_text = "".join(run.text for run in fountain.inline_runs(source))
+                self.assertEqual(runs_text, fountain.visible_text(source))
+                self.assertEqual(html_text(fountain.inline(source)), runs_text)
+
+
+class InlineHtmlIntegrationTests(unittest.TestCase):
+    SRC = (
+        "INT. OFFICE - DAY\n\n"
+        "Mara reads the *letter* and **burns** it.\n\n"
+        "MARA\n"
+        "I said *no* & nothing more. [[beat]]\n\n"
+        "The **note** in the margin /* draft */ is gone.\n\n"
+        "<script>alert(1)</script> stays text.\n"
+    )
+
+    def test_render_pages_uses_tokenizer_html(self):
+        body = fountain.render_pages(fountain.parse(self.SRC))
+        self.assertIn("<em>letter</em>", body)
+        self.assertIn("<strong>burns</strong>", body)
+        self.assertIn("I said <em>no</em> &amp; nothing more.", body)
+        self.assertNotIn("[[beat]]", body)
+        self.assertNotIn("beat", body)
+        self.assertNotIn("/* draft */", body)
+        self.assertNotIn("<script>", body)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", body)
+        self.assertEqual(html_text(body).count("<script>alert(1)</script>"), 1)
+
+    def test_to_html_matches_inline_adapter(self):
+        page = fountain.to_html(self.SRC, "Integration")
+        self.assertIn("<em>letter</em>", page)
+        self.assertNotIn("[[beat]]", page)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
+
+    def test_element_html_escapes_and_styles_once(self):
+        element = fountain.Element("Action", "**a & b** *c*")
+        self.assertEqual(
+            fountain._element_html(element),
+            "<p class='action'><strong>a &amp; b</strong> "
+            "<em>c</em></p>\n",
+        )
+
+    def test_no_legacy_inline_patterns_remain(self):
+        for name in ("_BOLD", "_ITALIC", "_UNDERLINE", "_BOLD_ITALIC",
+                     "_BOLD_UNDERLINE", "_ITALIC_UNDERLINE",
+                     "_BOLD_ITALIC_UNDERLINE", "_INLINE_NOTE"):
+            self.assertFalse(hasattr(fountain, name), name)
 
 
 class PaginationTests(unittest.TestCase):
