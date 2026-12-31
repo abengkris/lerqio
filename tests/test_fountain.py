@@ -469,6 +469,36 @@ class Lq07RobustnessTests(unittest.TestCase):
                     ],
                 )
 
+    def test_boneyard_interior_indentation_is_preserved(self):
+        src = (
+            "INT. ROOM - DAY\n\n"
+            "/*\n"
+            "  two spaces\n"
+            "\ttab line\n"
+            "    four spaces\n"
+            "*/\n"
+        )
+        boneyards = [e for e in fountain.parse(src).elements
+                     if e.type == "Boneyard"]
+        self.assertEqual(len(boneyards), 1)
+        self.assertEqual(boneyards[0].text,
+                         "  two spaces\n\ttab line\n    four spaces")
+
+    def test_indented_boneyard_delimiters_preserve_interior_whitespace(self):
+        src = ("INT. ROOM - DAY\n\n"
+               "    /*\n"
+               "      indented interior\n"
+               "    */\n")
+        elements = fountain.parse(src).elements
+        self.assertEqual(
+            [(e.type, e.text) for e in elements],
+            [
+                ("Scene Heading", "INT. ROOM - DAY"),
+                ("Boneyard", "      indented interior"),
+            ],
+        )
+        self.assertEqual([e.line for e in elements], [0, 4])
+
     def test_duplicate_scene_number_reports_second_heading_line(self):
         src = ("INT. ROOM - DAY #1#\n\nA.\n\n"
                "EXT. YARD - NIGHT #1#\n\nB.\n")

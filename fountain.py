@@ -234,7 +234,9 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
             continue
 
         if in_comment_block:
-            comment_text.append(candidate)
+            # Only classification uses the de-indented candidate; Boneyard
+            # content keeps the source line's own indentation.
+            comment_text.append(line)
             continue
 
         # Page break

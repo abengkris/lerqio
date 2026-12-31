@@ -16,6 +16,16 @@ import app
 import fountain
 import projects
 
+MIXED_ENDING_SCRIPT = (
+    b"Title: X\r\n"
+    b"Author: Y\n"
+    b"\r\n"
+    b"INT. ROOM - DAY\n"
+    b"\r\n"
+    b"Action one.\r\n"
+    b"Action two.\n"
+)
+
 LINE_ENDING_FIXTURES = {
     "lf": b"Title: X\nAuthor: Y\n\nINT. ROOM - DAY\n\nAction.\n",
     "crlf": b"Title: X\r\nAuthor: Y\r\n\r\nINT. ROOM - DAY\r\n\r\nAction.\r\n",
@@ -584,6 +594,56 @@ class ProjectStorageTests(unittest.TestCase):
                     self.assertEqual(
                         projects.load_project(self.root, slug)["script"],
                         edited)
+
+    def test_mixed_line_endings_normalized_noop_is_byte_identical(self):
+        project = projects.create_project(self.root, "Mixed noop")
+        slug = project["slug"]
+        script_path = self.root / slug / projects.SCRIPT_FILE
+        script_path.write_bytes(MIXED_ENDING_SCRIPT)
+        loaded = projects.load_project(self.root, slug)["script"]
+        normalized = loaded.replace("\r\n", "\n")
+        self.assertNotEqual(normalized, loaded)
+
+        result = projects.save_script(
+            self.root, slug, normalized, snapshot=False)
+        self.assertFalse(result["saved"])
+        self.assertEqual(script_path.read_bytes(), MIXED_ENDING_SCRIPT)
+        self.assertEqual(
+            projects.load_project(self.root, slug)["script"], loaded)
+
+    def test_mixed_line_endings_edit_preserves_unchanged_endings(self):
+        project = projects.create_project(self.root, "Mixed edit")
+        slug = project["slug"]
+        script_path = self.root / slug / projects.SCRIPT_FILE
+        script_path.write_bytes(MIXED_ENDING_SCRIPT)
+        loaded = projects.load_project(self.root, slug)["script"]
+
+        submitted = loaded.replace("\r\n", "\n")
+        submitted = submitted.replace("Action one.", "Action one, edited.")
+        submitted = submitted + "Extra action.\n"
+        result = projects.save_script(
+            self.root, slug, submitted, snapshot=False)
+        self.assertTrue(result["saved"])
+
+        expected = (
+            b"Title: X\r\n"
+            b"Author: Y\n"
+            b"\r\n"
+            b"INT. ROOM - DAY\n"
+            b"\r\n"
+            b"Action one, edited.\r\n"
+            b"Action two.\n"
+            b"Extra action.\n"
+        )
+        self.assertEqual(script_path.read_bytes(), expected)
+        self.assertEqual(projects.load_project(self.root, slug)["script"],
+                         expected.decode("utf-8"))
+
+        # Saving the reconciled text again must not change the file.
+        result = projects.save_script(
+            self.root, slug, expected.decode("utf-8"), snapshot=False)
+        self.assertFalse(result["saved"])
+        self.assertEqual(script_path.read_bytes(), expected)
 
 
 if __name__ == "__main__":

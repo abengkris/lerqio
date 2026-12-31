@@ -21,6 +21,7 @@ entries; see DESIGN.md for the portable fallback's TOCTOU limitation.
 
 from __future__ import annotations
 
+import difflib
 import errno
 import json
 import os
@@ -30,7 +31,7 @@ import stat
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 PROJECT_FILE = "project.json"
 SCRIPT_FILE = "script.fountain"
@@ -638,12 +639,60 @@ def load_project(root: Path, slug: str) -> dict:
     with _open_project(root, slug) as project:
         return _load_project_dir(project, slug)
 
+_LINE_SPLIT = re.compile(r"\r\n|\r|\n")
+
+def _split_line_parts(text: str) -> List[Tuple[str, str]]:
+    parts = []
+    start = 0
+    for match in _LINE_SPLIT.finditer(text):
+        parts.append((text[start:match.start()], match.group()))
+        start = match.end()
+    if start < len(text):
+        parts.append((text[start:], ""))
+    return parts
+
 def _preserve_line_endings(old: str, text: str) -> str:
-    """Keep a CRLF file CRLF when an editor submits normalized LF text."""
-    if ("\r\n" in old and "\r" not in text and "\n" in text
-            and "\n" not in old.replace("\r\n", "")):
-        return text.replace("\n", "\r\n")
-    return text
+    """Re-apply a stored file's per-line endings to LF-normalized text.
+
+    Browsers submit textarea content with LF endings. Line contents are
+    diffed against the stored file so unchanged lines keep their original
+    ending, including in mixed-ending files. Inserted or replaced lines take
+    the ending of the original line before them (the first line is used at
+    the start of the file, with "\n" as the last resort). A submission that
+    already carries CR characters is treated as authoritative and returned
+    unchanged. A submission with no line-ending change and no textual change
+    reconciles back to the stored text, so save_script reports no change.
+    """
+    if "\r" not in old or "\r" in text:
+        return text
+    old_parts = _split_line_parts(old)
+    if not old_parts:
+        return text
+    old_lines = [line for line, _ in old_parts]
+    endings = [end for _, end in old_parts]
+    trailing = next((end for end in reversed(endings) if end), "\n")
+    new_parts = _split_line_parts(text)
+    new_lines = [line for line, _ in new_parts]
+    matcher = difflib.SequenceMatcher(None, old_lines, new_lines,
+                                      autojunk=False)
+    pairs = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for offset in range(j2 - j1):
+                pairs.append((new_lines[j1 + offset], endings[i1 + offset]))
+            continue
+        if j1 == j2:
+            continue
+        ending = endings[i1 - 1] if i1 > 0 else endings[0]
+        for line in new_lines[j1:j2]:
+            pairs.append((line, ending))
+    if pairs:
+        line, ending = pairs[-1]
+        if text.endswith(("\n", "\r")):
+            pairs[-1] = (line, ending or trailing)
+        else:
+            pairs[-1] = (line, "")
+    return "".join(line + ending for line, ending in pairs)
 
 def save_script(root: Path, slug: str, text: str,
                 snapshot: bool = True) -> dict:
