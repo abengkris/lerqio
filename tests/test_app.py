@@ -645,6 +645,90 @@ class ProjectStorageTests(unittest.TestCase):
         self.assertFalse(result["saved"])
         self.assertEqual(script_path.read_bytes(), expected)
 
+    def test_mixed_line_endings_middle_line_deletion_preserves_unchanged_endings(
+            self):
+        original = (
+            b"Title: X\r\n"
+            b"Author: Y\n"
+            b"\r\n"
+            b"INT. ROOM - DAY\n"
+            b"Action one.\r\n"
+            b"Action to delete.\n"
+            b"Action three.\r\n"
+            b"Action four.\n"
+        )
+        expected = (
+            b"Title: X\r\n"
+            b"Author: Y\n"
+            b"\r\n"
+            b"INT. ROOM - DAY\n"
+            b"Action one.\r\n"
+            b"Action three.\r\n"
+            b"Action four.\n"
+        )
+        project = projects.create_project(self.root, "Mixed delete")
+        slug = project["slug"]
+        script_path = self.root / slug / projects.SCRIPT_FILE
+        script_path.write_bytes(original)
+
+        loaded = projects.load_project(self.root, slug)["script"]
+        submitted = loaded.replace("\r\n", "\n")
+        submitted = submitted.replace("Action to delete.\n", "")
+        self.assertNotIn("Action to delete.", submitted)
+
+        result = projects.save_script(
+            self.root, slug, submitted, snapshot=False)
+        self.assertTrue(result["saved"])
+        stored = script_path.read_bytes()
+        self.assertEqual(stored, expected)
+        self.assertEqual(projects.load_project(self.root, slug)["script"],
+                         expected.decode("utf-8"))
+
+        result = projects.save_script(
+            self.root, slug, stored.decode("utf-8"), snapshot=False)
+        self.assertFalse(result["saved"])
+        self.assertEqual(script_path.read_bytes(), expected)
+
+    def test_mixed_line_endings_repeated_identical_lines_preserve_endings(self):
+        original = (
+            b"INT. ROOM - DAY\r\n"
+            b"Action repeated.\r\n"
+            b"Action middle.\n"
+            b"Action repeated.\n"
+            b"Action final.\r\n"
+        )
+        expected = (
+            b"INT. ROOM - DAY\r\n"
+            b"Action repeated.\r\n"
+            b"Action middle, edited.\r\n"
+            b"Action repeated.\n"
+            b"Action final.\r\n"
+        )
+        project = projects.create_project(self.root, "Mixed repeat")
+        slug = project["slug"]
+        script_path = self.root / slug / projects.SCRIPT_FILE
+        script_path.write_bytes(original)
+
+        loaded = projects.load_project(self.root, slug)["script"]
+        submitted = loaded.replace("\r\n", "\n")
+        submitted = submitted.replace("Action middle.",
+                                      "Action middle, edited.")
+        self.assertIn("Action middle, edited.", submitted)
+
+        result = projects.save_script(
+            self.root, slug, submitted, snapshot=False)
+        self.assertTrue(result["saved"])
+        stored = script_path.read_bytes()
+        self.assertEqual(stored, expected)
+        self.assertEqual(stored.count(b"Action repeated."), 2)
+        self.assertEqual(projects.load_project(self.root, slug)["script"],
+                         expected.decode("utf-8"))
+
+        result = projects.save_script(
+            self.root, slug, stored.decode("utf-8"), snapshot=False)
+        self.assertFalse(result["saved"])
+        self.assertEqual(script_path.read_bytes(), expected)
+
 
 if __name__ == "__main__":
     unittest.main()
