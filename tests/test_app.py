@@ -13,7 +13,15 @@ import unittest
 from pathlib import Path
 
 import app
+import fountain
 import projects
+
+LINE_ENDING_FIXTURES = {
+    "lf": b"Title: X\nAuthor: Y\n\nINT. ROOM - DAY\n\nAction.\n",
+    "crlf": b"Title: X\r\nAuthor: Y\r\n\r\nINT. ROOM - DAY\r\n\r\nAction.\r\n",
+    "mixed": (b"Title: X\r\nAuthor: Y\n\r\nINT. ROOM - DAY\n"
+              b"\r\nAction.\r\n"),
+}
 
 
 class ServerTestBase(unittest.TestCase):
@@ -263,6 +271,44 @@ class ApiTests(ServerTestBase):
             "GET", "/api/projects/%s/export?format=bogus" % slug)
         self.assertEqual(status, 400)
 
+    def test_fountain_export_preserves_line_endings_bytes(self):
+        for name, source in LINE_ENDING_FIXTURES.items():
+            with self.subTest(name=name):
+                _, created = self.json_request(
+                    "POST", "/api/projects", {"title": "EOL %s" % name})
+                slug = created["slug"]
+                path = self.workspace / slug / projects.SCRIPT_FILE
+                path.write_bytes(source)
+
+                status, _, data = self.request(
+                    "GET", "/api/projects/%s/export?format=fountain" % slug)
+                self.assertEqual(status, 200)
+                self.assertEqual(data, source)
+
+                _, project = self.json_request(
+                    "GET", "/api/projects/%s" % slug)
+                self.assertEqual(project["script"].encode("utf-8"), source)
+
+                status, rendered = self.json_request(
+                    "GET", "/api/projects/%s/render" % slug)
+                self.assertEqual(status, 200)
+                self.assertEqual(rendered["stats"]["scene_count"], 1)
+
+                edited = source.decode("utf-8").replace(
+                    "Action.", "Edited action.")
+                status, result = self.json_request(
+                    "PUT", "/api/projects/%s/script" % slug,
+                    {"script": edited})
+                self.assertEqual(status, 200)
+                self.assertTrue(result["saved"])
+                expected = edited.encode("utf-8")
+                self.assertEqual(path.read_bytes(), expected)
+
+                status, _, exported = self.request(
+                    "GET", "/api/projects/%s/export?format=fountain" % slug)
+                self.assertEqual(status, 200)
+                self.assertEqual(exported, expected)
+
     def test_delete_project_moves_to_trash(self):
         _, created = self.json_request("POST", "/api/projects", {"title": "Gone"})
         slug = created["slug"]
@@ -494,6 +540,50 @@ class ProjectStorageTests(unittest.TestCase):
         (notes / "world").write_text("not a directory", encoding="utf-8")
         with self.assertRaises(projects.ProjectError):
             projects.save_note(self.root, slug, "world", "overview", "x")
+
+    def test_script_line_endings_preserved_across_load_save(self):
+        for name, source in LINE_ENDING_FIXTURES.items():
+            with self.subTest(name=name):
+                project = projects.create_project(
+                    self.root, "Storage EOL %s" % name)
+                slug = project["slug"]
+                script_path = self.root / slug / projects.SCRIPT_FILE
+                script_path.write_bytes(source)
+
+                loaded = projects.load_project(self.root, slug)["script"]
+                self.assertEqual(loaded.encode("utf-8"), source)
+
+                parsed = fountain.parse(loaded)
+                self.assertEqual(parsed.title_page["title"], ["X"])
+                self.assertEqual(parsed.title_page["authors"], ["Y"])
+                self.assertEqual(
+                    [e.type for e in parsed.elements],
+                    ["Scene Heading", "Action"])
+                self.assertEqual(parsed.elements[1].text, "Action.")
+
+                result = projects.save_script(
+                    self.root, slug, loaded, snapshot=False)
+                self.assertFalse(result["saved"])
+                self.assertEqual(script_path.read_bytes(), source)
+
+                edited = loaded.replace("Action.", "Edited action.")
+                result = projects.save_script(
+                    self.root, slug, edited, snapshot=False)
+                self.assertTrue(result["saved"])
+                expected = edited.encode("utf-8")
+                self.assertEqual(script_path.read_bytes(), expected)
+                reloaded = projects.load_project(self.root, slug)["script"]
+                self.assertEqual(reloaded.encode("utf-8"), expected)
+
+                if name == "crlf":
+                    normalized = edited.replace("\r\n", "\n")
+                    result = projects.save_script(
+                        self.root, slug, normalized, snapshot=False)
+                    self.assertFalse(result["saved"])
+                    self.assertEqual(script_path.read_bytes(), expected)
+                    self.assertEqual(
+                        projects.load_project(self.root, slug)["script"],
+                        edited)
 
 
 if __name__ == "__main__":

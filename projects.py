@@ -252,7 +252,8 @@ class _Dir:
             raise _unsafe("Not a regular file: %s" % name)
         return info
 
-    def read_regular(self, name: str) -> Optional[str]:
+    def read_regular(self, name: str,
+                     preserve_newlines: bool = False) -> Optional[str]:
         info = self.stat_regular(name)
         if info is None:
             return None
@@ -282,7 +283,9 @@ class _Dir:
             opened = os.fstat(fd)
             if not stat.S_ISREG(opened.st_mode):
                 raise _unsafe("Not a regular file: %s" % name)
-            handle = os.fdopen(fd, "r", encoding="utf-8")
+            handle = os.fdopen(
+                fd, "r", encoding="utf-8",
+                newline="" if preserve_newlines else None)
             fd = None
             return handle.read()
         finally:
@@ -504,7 +507,7 @@ def _write_project_meta(project: _Dir, meta: dict) -> None:
 
 def _read_script(project: _Dir, slug: str) -> str:
     try:
-        text = project.read_regular(SCRIPT_FILE)
+        text = project.read_regular(SCRIPT_FILE, preserve_newlines=True)
     except ProjectError as exc:
         raise _unsafe("Unsafe screenplay file") from exc
     if text is None:
@@ -635,6 +638,13 @@ def load_project(root: Path, slug: str) -> dict:
     with _open_project(root, slug) as project:
         return _load_project_dir(project, slug)
 
+def _preserve_line_endings(old: str, text: str) -> str:
+    """Keep a CRLF file CRLF when an editor submits normalized LF text."""
+    if ("\r\n" in old and "\r" not in text and "\n" in text
+            and "\n" not in old.replace("\r\n", "")):
+        return text.replace("\n", "\r\n")
+    return text
+
 def save_script(root: Path, slug: str, text: str,
                 snapshot: bool = True) -> dict:
     if not isinstance(text, str):
@@ -644,6 +654,10 @@ def save_script(root: Path, slug: str, text: str,
     with _open_project(root, slug) as project:
         old = _read_script(project, slug)
         meta = _read_project_meta(project, slug)
+        if old != text:
+            text = _preserve_line_endings(old, text)
+            if len(text.encode("utf-8")) > MAX_SCRIPT_BYTES:
+                raise ProjectError("Script is too large", 413)
         if old == text:
             return {"saved": False, "updated": meta.get("updated", "")}
         if snapshot:
@@ -887,7 +901,7 @@ def read_snapshot(root: Path, slug: str, snapshot_id: str) -> str:
         with history:
             try:
                 text = history.read_regular(
-                    snapshot_id + SNAPSHOT_SUFFIX)
+                    snapshot_id + SNAPSHOT_SUFFIX, preserve_newlines=True)
             except ProjectError as exc:
                 raise _unsafe("Unsafe snapshot") from exc
             if text is None:
