@@ -329,5 +329,202 @@ class HtmlTests(unittest.TestCase):
         self.assertNotIn("This is the first act", html)
 
 
+class Lq07RobustnessTests(unittest.TestCase):
+    def test_indented_non_action_elements_ignore_leading_indentation(self):
+        src = (
+            "INT. ROOM - DAY\n\n"
+            "    INT. GARAGE - NIGHT\n\n"
+            "    CUT TO:\n\n"
+            "    BRICK\n"
+            "    (quietly)\n"
+            "    Hello.\n\n"
+            "  ===\n\n"
+            "    ~Lyric line\n\n"
+            "    # Act One\n\n"
+            "    = Synopsis\n\n"
+            "    [[note]]\n\n"
+            "    /* hidden */\n"
+        )
+        elements = fountain.parse(src).elements
+        self.assertEqual(
+            [(e.type, e.text) for e in elements],
+            [
+                ("Scene Heading", "INT. ROOM - DAY"),
+                ("Scene Heading", "INT. GARAGE - NIGHT"),
+                ("Transition", "CUT TO:"),
+                ("Character", "BRICK"),
+                ("Parenthetical", "(quietly)"),
+                ("Dialogue", "Hello."),
+                ("Page Break", "==="),
+                ("Lyrics", "~Lyric line"),
+                ("Section Heading", " Act One"),
+                ("Synopsis", " Synopsis"),
+                ("Comment", "note"),
+                ("Boneyard", " hidden "),
+            ],
+        )
+
+    def test_action_indentation_is_preserved(self):
+        src = "INT. ROOM - DAY\n\n    indented action\n\n      more indented\n"
+        elements = fountain.parse(src).elements
+        self.assertEqual(
+            [(e.type, e.text) for e in elements],
+            [
+                ("Scene Heading", "INT. ROOM - DAY"),
+                ("Action", "    indented action"),
+                ("Action", "      more indented"),
+            ],
+        )
+
+    def test_leading_blank_lines_preserve_source_line_numbers(self):
+        src = "\n\nINT. ROOM - DAY\n\nAction.\n"
+        elements = fountain.parse(src).elements
+        self.assertEqual(
+            [(e.type, e.text, e.line) for e in elements],
+            [
+                ("Scene Heading", "INT. ROOM - DAY", 2),
+                ("Action", "Action.", 4),
+            ],
+        )
+
+    def test_bom_before_title_page_is_ignored(self):
+        src = "\ufeffTitle: My Film\nAuthor: Jane\n\nINT. ROOM - DAY\n"
+        script = fountain.parse(src)
+        self.assertEqual(script.title_page["title"], ["My Film"])
+        self.assertEqual(script.title_page["authors"], ["Jane"])
+        self.assertEqual(script.elements[0].type, "Scene Heading")
+        self.assertEqual(script.elements[0].text, "INT. ROOM - DAY")
+
+    def test_bom_before_scene_heading_without_title_page(self):
+        src = "\ufeffINT. ROOM - DAY\n\nAction.\n"
+        script = fountain.parse(src)
+        self.assertEqual(script.title_page, {})
+        self.assertEqual(script.elements[0].type, "Scene Heading")
+        self.assertEqual(script.elements[0].text, "INT. ROOM - DAY")
+
+    def test_leading_spaces_on_initial_action_are_preserved(self):
+        script = fountain.parse("   Action.\n")
+        self.assertEqual(script.elements[0].type, "Action")
+        self.assertEqual(script.elements[0].text, "   Action.")
+        self.assertEqual(script.elements[0].line, 0)
+
+    def test_title_page_without_blank_line_preserves_body_text(self):
+        src = "Title: X\nAuthor: Y\nINT. ROOM - DAY\n\nAction.\n"
+        script = fountain.parse(src)
+        self.assertEqual(script.title_page, {})
+        self.assertEqual(
+            [(e.type, e.text, e.line) for e in script.elements],
+            [
+                ("Action", "Title: X\nAuthor: Y\nINT. ROOM - DAY", 0),
+                ("Action", "Action.", 4),
+            ],
+        )
+
+    def test_title_page_key_containing_to_is_still_a_title_page(self):
+        src = "Title: Back TO:\nAuthor: Jane\n\nINT. ROOM - DAY\n"
+        script = fountain.parse(src)
+        self.assertEqual(script.title_page["title"], ["Back TO:"])
+        self.assertEqual(script.title_page["authors"], ["Jane"])
+        self.assertEqual(script.elements[0].text, "INT. ROOM - DAY")
+
+    def test_ambiguous_title_page_without_blank_delimiter_preserves_all_lines(self):
+        src = (
+            "Title:\n"
+            "    My Film\n"
+            "INT. ROOM - DAY\n"
+            "Action line.\n"
+        )
+        script = fountain.parse(src)
+        self.assertEqual(script.title_page, {})
+        combined = "\n".join(e.text for e in script.elements)
+        for line in ("Title:", "    My Film", "INT. ROOM - DAY", "Action line."):
+            self.assertIn(line, combined)
+
+    def test_forced_scene_heading_requires_period_and_alphanumeric(self):
+        cases = (
+            (".KITCHEN", "Scene Heading", "KITCHEN"),
+            (".1", "Scene Heading", "1"),
+            (". KITCHEN", "Action", ". KITCHEN"),
+            (".---", "Action", ".---"),
+            ("...ellipsis", "Action", "...ellipsis"),
+            ("..DOUBLE", "Action", "..DOUBLE"),
+        )
+        for body, expected_type, expected_text in cases:
+            with self.subTest(body=body):
+                script = fountain.parse("INT. ROOM - DAY\n\n%s\n" % body)
+                element = script.elements[1]
+                self.assertEqual(element.type, expected_type)
+                self.assertEqual(element.text, expected_text)
+
+    def test_invalid_forced_scene_heading_does_not_become_character_cue(self):
+        for body in (". KITCHEN", ".---", "..DOUBLE"):
+            with self.subTest(body=body):
+                src = "INT. ROOM - DAY\n\n%s\nNext action.\n" % body
+                elements = fountain.parse(src).elements
+                self.assertEqual(
+                    [(e.type, e.text) for e in elements],
+                    [
+                        ("Scene Heading", "INT. ROOM - DAY"),
+                        ("Action", body + "\nNext action."),
+                    ],
+                )
+
+    def test_boneyard_interior_indentation_is_preserved(self):
+        src = (
+            "INT. ROOM - DAY\n\n"
+            "/*\n"
+            "  two spaces\n"
+            "\ttab line\n"
+            "    four spaces\n"
+            "*/\n"
+        )
+        boneyards = [e for e in fountain.parse(src).elements
+                     if e.type == "Boneyard"]
+        self.assertEqual(len(boneyards), 1)
+        self.assertEqual(boneyards[0].text,
+                         "  two spaces\n\ttab line\n    four spaces")
+
+    def test_indented_boneyard_delimiters_preserve_interior_whitespace(self):
+        src = ("INT. ROOM - DAY\n\n"
+               "    /*\n"
+               "      indented interior\n"
+               "    */\n")
+        elements = fountain.parse(src).elements
+        self.assertEqual(
+            [(e.type, e.text) for e in elements],
+            [
+                ("Scene Heading", "INT. ROOM - DAY"),
+                ("Boneyard", "      indented interior"),
+            ],
+        )
+        self.assertEqual([e.line for e in elements], [0, 4])
+
+    def test_duplicate_scene_number_reports_second_heading_line(self):
+        src = ("INT. ROOM - DAY #1#\n\nA.\n\n"
+               "EXT. YARD - NIGHT #1#\n\nB.\n")
+        findings = fountain.analyse(fountain.parse(src))["findings"]
+        duplicates = [f for f in findings
+                      if f["code"] == "duplicate-scene-number"]
+        self.assertEqual(len(duplicates), 1)
+        self.assertEqual(duplicates[0]["line"], 4)
+        self.assertEqual(duplicates[0]["message"], "Duplicate scene number: 1")
+
+    def test_each_duplicate_scene_number_reports_its_own_line(self):
+        src = ("INT. A - DAY #1#\n\nA.\n\n"
+               "EXT. B - NIGHT #1#\n\nB.\n\n"
+               "INT. C - DAY #1#\n\nC.\n")
+        findings = fountain.analyse(fountain.parse(src))["findings"]
+        duplicates = [f for f in findings
+                      if f["code"] == "duplicate-scene-number"]
+        self.assertEqual([f["line"] for f in duplicates], [4, 8])
+
+    def test_unique_scene_numbers_do_not_report_duplicates(self):
+        src = ("INT. A - DAY #1#\n\nA.\n\n"
+               "EXT. B - NIGHT #2#\n\nB.\n")
+        findings = fountain.analyse(fountain.parse(src))["findings"]
+        self.assertNotIn("duplicate-scene-number",
+                         [f["code"] for f in findings])
+
+
 if __name__ == "__main__":
     unittest.main()

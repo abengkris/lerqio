@@ -66,8 +66,8 @@ STANDARD_TRANSITIONS = {"FADE OUT.", "CUT TO BLACK.", "FADE TO BLACK."}
 
 def parse(text: str) -> Script:
     """Parse Fountain source into a Script."""
+    text = text.lstrip("\ufeff")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = re.sub(r"^\s*", "", text)
     text = text + "\n\n"
 
     script = Script()
@@ -87,7 +87,6 @@ def _split_title_page(text: str) -> Tuple[Dict[str, List[str]], str]:
         return {}, text
     top = text[:first_blank]
     lines = top.split("\n")
-    found = False
     page: Dict[str, List[str]] = {}
     open_key = ""
     values: List[str] = []
@@ -99,48 +98,53 @@ def _split_title_page(text: str) -> Tuple[Dict[str, List[str]], str]:
             open_key = ""
             values = []
 
-    # A title page must contain at least one "Key:" directive that is not a
-    # transition (e.g. "CUT TO:"), and either carries an inline value or is
-    # followed by an indented value line. Otherwise the top block is body text.
+    # A title page must be a top block containing only directives and indented
+    # continuations. If anything else appears before the first blank line, the
+    # block is ambiguous body text and must be preserved as-is.
     valid = False
+    pending_key = ""
     for pos, line in enumerate(lines):
-        if line.strip().endswith("TO:"):
-            continue
-        m = INLINE_DIRECTIVE.match(line)
-        if m and m.group(2).strip():
-            valid = True
-            break
-        if DIRECTIVE.match(line):
-            nxt = lines[pos + 1] if pos + 1 < len(lines) else ""
-            if nxt.startswith(("  ", "\t")):
+        if line.strip().endswith("TO:") and not INLINE_DIRECTIVE.match(line):
+            return {}, text
+        inline = INLINE_DIRECTIVE.match(line)
+        directive = DIRECTIVE.match(line)
+        if inline or directive:
+            key = (inline or directive).group(1).lower()
+            if key == "author":
+                key = "authors"
+            pending_key = key
+            if inline and inline.group(2).strip():
                 valid = True
-                break
+            elif directive:
+                nxt = lines[pos + 1] if pos + 1 < len(lines) else ""
+                if nxt.startswith(("  ", "\t")):
+                    valid = True
+            continue
+        if line.startswith(("  ", "\t")) and pending_key:
+            continue
+        return {}, text
     if not valid:
         return {}, text
 
     for line in lines:
-        if line == "" or DIRECTIVE.match(line):
-            found = True
+        if DIRECTIVE.match(line):
             close_open()
-            m = DIRECTIVE.match(line) or INLINE_DIRECTIVE.match(line)
-            open_key = (m.group(1) if m else "").lower()
+            m = DIRECTIVE.match(line)
+            open_key = m.group(1).lower()
             if open_key == "author":
                 open_key = "authors"
         elif INLINE_DIRECTIVE.match(line):
-            found = True
             close_open()
             m = INLINE_DIRECTIVE.match(line)
             key = m.group(1).lower()
-            value = m.group(2)
             if key == "author":
                 key = "authors"
-            page.setdefault(key, []).append(value)
-        elif found:
+            page.setdefault(key, []).append(m.group(2))
+            open_key = key
+        else:
             values.append(line.strip())
 
     close_open()
-    if not found:
-        return {}, text
     return page, text[first_blank:]
 
 
@@ -158,16 +162,17 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
     for index, line in enumerate(lines):
         # Index 0 is a synthetic leading newline; line 1 is the first body line.
         line_no = index + offset
+        candidate = line.lstrip(" \t")
 
         # Lyrics
-        if line.startswith("~"):
+        if candidate.startswith("~"):
             prev = last()
             if prev is None:
-                elements.append(Element("Lyrics", line, line_no))
+                elements.append(Element("Lyrics", candidate, line_no))
             else:
                 if prev.type == "Lyrics" and newlines_before > 0:
                     elements.append(Element("Lyrics", " ", line_no))
-                elements.append(Element("Lyrics", line, line_no))
+                elements.append(Element("Lyrics", candidate, line_no))
             newlines_before = 0
             continue
 
@@ -178,8 +183,8 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
             continue
 
         # Forced character cue
-        if line.startswith("@"):
-            elements.append(Element("Character", line, line_no))
+        if candidate.startswith("@"):
+            elements.append(Element("Character", candidate, line_no))
             newlines_before = 0
             in_dialogue_block = True
             continue
@@ -206,9 +211,9 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
             continue
 
         # Open boneyard
-        if BONEYARD_OPEN.match(line):
-            if BONEYARD_CLOSE.search(line):
-                inner = line.replace("/*", "").replace("*/", "")
+        if BONEYARD_OPEN.match(candidate):
+            if BONEYARD_CLOSE.search(candidate):
+                inner = candidate.replace("/*", "").replace("*/", "")
                 in_comment_block = False
                 elements.append(Element("Boneyard", inner, line_no))
                 newlines_before = 0
@@ -218,8 +223,8 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
             continue
 
         # Close boneyard
-        if BONEYARD_CLOSE.search(line):
-            inner = line.replace("*/", "")
+        if BONEYARD_CLOSE.search(candidate):
+            inner = candidate.replace("*/", "")
             if inner.strip():
                 comment_text.append(inner.strip())
             in_comment_block = False
@@ -229,33 +234,35 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
             continue
 
         if in_comment_block:
+            # Only classification uses the de-indented candidate; Boneyard
+            # content keeps the source line's own indentation.
             comment_text.append(line)
             continue
 
         # Page break
-        if PAGE_BREAK.match(line):
-            elements.append(Element("Page Break", line, line_no))
+        if PAGE_BREAK.match(candidate):
+            elements.append(Element("Page Break", candidate, line_no))
             newlines_before = 0
             continue
 
         # Synopsis
-        stripped = line.strip()
+        stripped = candidate.strip()
         if stripped and stripped.startswith("="):
-            content = SYNOPSIS_PREFIX.sub("", line, count=1)
+            content = SYNOPSIS_PREFIX.sub("", candidate, count=1)
             elements.append(Element("Synopsis", content, line_no))
             continue
 
         # Note: [[comment]] on its own line after a blank line
-        if newlines_before > 0 and BRACKET_COMMENT.match(line):
-            content = line.replace("[[", "").replace("]]", "").strip()
+        if newlines_before > 0 and BRACKET_COMMENT.match(candidate):
+            content = candidate.replace("[[", "").replace("]]", "").strip()
             elements.append(Element("Comment", content, line_no))
             continue
 
         # Section heading
         if stripped and stripped.startswith("#"):
-            m = SECTION_PREFIX.match(line)
+            m = SECTION_PREFIX.match(candidate)
             depth = len(m.group(0).strip()) if m else 1
-            content = line[m.end():] if m else line
+            content = candidate[m.end():] if m else candidate
             if not content:
                 continue
             elements.append(Element("Section Heading", content, line_no,
@@ -264,10 +271,10 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
             continue
 
         # Forced scene heading
-        if len(line) > 1 and line[0] == "." and line[1] != ".":
+        if len(candidate) > 1 and candidate[0] == "." and candidate[1].isalnum():
             scene_number = None
-            m = SCENE_NUMBER.search(line)
-            content = line
+            m = SCENE_NUMBER.search(candidate)
+            content = candidate
             if m:
                 scene_number = m.group(1)
                 content = SCENE_NUMBER.sub("", content)
@@ -278,10 +285,10 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
             continue
 
         # Scene heading
-        if newlines_before > 0 and SCENE_HEADING.match(line):
+        if newlines_before > 0 and SCENE_HEADING.match(candidate):
             scene_number = None
-            content = line
-            m = SCENE_NUMBER.search(line)
+            content = candidate
+            m = SCENE_NUMBER.search(candidate)
             if m:
                 scene_number = m.group(1)
                 content = SCENE_NUMBER.sub("", content)
@@ -291,36 +298,37 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
             continue
 
         # Transition: ... TO:
-        if TRANSITION_TO.search(line):
-            elements.append(Element("Transition", line, line_no))
+        if TRANSITION_TO.search(candidate):
+            elements.append(Element("Transition", candidate, line_no))
             newlines_before = 0
             continue
 
         # Transition: FADE OUT. etc.
-        if line.strip() in STANDARD_TRANSITIONS:
-            elements.append(Element("Transition", line, line_no))
+        if candidate.strip() in STANDARD_TRANSITIONS:
+            elements.append(Element("Transition", candidate, line_no))
             newlines_before = 0
             continue
 
         # Forced transition or centered text
-        if line.startswith(">"):
-            if len(line) > 1 and line.endswith("<"):
-                content = line[1:-1].strip()
+        if candidate.startswith(">"):
+            if len(candidate) > 1 and candidate.endswith("<"):
+                content = candidate[1:-1].strip()
                 elements.append(Element("Action", content, line_no, centered=True))
             else:
-                elements.append(Element("Transition", line[1:].strip(), line_no))
+                elements.append(Element("Transition", candidate[1:].strip(), line_no))
             newlines_before = 0
             continue
 
         # Character cue
-        if newlines_before > 0 and CHARACTER.match(line):
+        if (newlines_before > 0 and not candidate.startswith(".")
+                and CHARACTER.match(candidate)):
             nxt = lines[index + 1] if index + 1 < len(lines) else ""
             if nxt != "":
                 newlines_before = 0
-                text_line = line
-                dual = bool(re.search(r"\^\s*$", line))
+                text_line = candidate
+                dual = bool(re.search(r"\^\s*$", candidate))
                 if dual:
-                    text_line = re.sub(r"\s*\^\s*$", "", line)
+                    text_line = re.sub(r"\s*\^\s*$", "", candidate)
                     for prev in reversed(elements):
                         if prev.type == "Character":
                             prev.dual = True
@@ -331,14 +339,14 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
 
         # Dialogue and parentheticals
         if in_dialogue_block:
-            if newlines_before == 0 and PARENTHETICAL.match(line):
-                elements.append(Element("Parenthetical", line, line_no))
+            if newlines_before == 0 and PARENTHETICAL.match(candidate):
+                elements.append(Element("Parenthetical", candidate, line_no))
                 continue
             prev = last()
             if prev is not None and prev.type == "Dialogue":
-                prev.text = prev.text + "\n" + line
+                prev.text = prev.text + "\n" + candidate
             else:
-                elements.append(Element("Dialogue", line, line_no))
+                elements.append(Element("Dialogue", candidate, line_no))
             continue
 
         # Unseparated lines merge into the previous element
@@ -792,14 +800,16 @@ def analyse(script: Script, pages: Optional[List[List[Element]]] = None) -> dict
                     "message": "Dialogue appears before the first scene heading",
                 })
 
-    numbers = [s["number"] for s in scenes if s["number"]]
     seen = set()
-    for num in numbers:
+    for scene in scenes:
+        num = scene["number"]
+        if not num:
+            continue
         if num in seen:
             findings.append({
                 "severity": "warning",
                 "code": "duplicate-scene-number",
-                "line": 0,
+                "line": scene["line"],
                 "message": "Duplicate scene number: %s" % num,
             })
         seen.add(num)
