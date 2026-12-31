@@ -901,7 +901,7 @@ def read_snapshot(root: Path, slug: str, snapshot_id: str) -> str:
         with history:
             try:
                 text = history.read_regular(
-                    snapshot_id + SNAPSHOT_SUFFIX, preserve_newlines=True)
+                    snapshot_id + SNAPSHOT_SUFFIX)
             except ProjectError as exc:
                 raise _unsafe("Unsafe snapshot") from exc
             if text is None:
