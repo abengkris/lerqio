@@ -207,6 +207,357 @@ class InlineTests(unittest.TestCase):
         self.assertEqual(fountain.inline("Hello [[note]] world"), "Hello  world")
 
 
+class InlineTokenizerTests(unittest.TestCase):
+    CASES = (
+        ("plain", "plain", [("plain", False, False, False)]),
+        ("*italic*", "italic", [("italic", False, True, False)]),
+        ("**bold**", "bold", [("bold", True, False, False)]),
+        ("***both***", "both", [("both", True, True, False)]),
+        ("_under_", "under", [("under", False, False, True)]),
+        (
+            "**bold *ital* bold**",
+            "bold ital bold",
+            [
+                ("bold ", True, False, False),
+                ("ital", True, True, False),
+                (" bold", True, False, False),
+            ],
+        ),
+        (
+            "*ital **bold** ital*",
+            "ital bold ital",
+            [
+                ("ital ", False, True, False),
+                ("bold", True, True, False),
+                (" ital", False, True, False),
+            ],
+        ),
+        (
+            "_an **italicized** word within an underlined phrase_",
+            "an italicized word within an underlined phrase",
+            [
+                ("an ", False, False, True),
+                ("italicized", True, False, True),
+                (" word within an underlined phrase", False, False, True),
+            ],
+        ),
+        ("_**x**_", "x", [("x", True, False, True)]),
+        ("*_x_*", "x", [("x", False, True, True)]),
+        ("_***x***_", "x", [("x", True, True, True)]),
+        (r"**\*9765\***", "*9765*", [("*9765*", True, False, False)]),
+        (r"\*not italic\*", "*not italic*",
+         [("*not italic*", False, False, False)]),
+        (r"\\*x*", r"\x", [("\\", False, False, False),
+                            ("x", False, True, False)]),
+        (
+            "He dialed *69 and then *23, and then hung up.",
+            "He dialed *69 and then *23, and then hung up.",
+            [("He dialed *69 and then *23, and then hung up.",
+              False, False, False)],
+        ),
+        (
+            "He dialed *69 and then 23*, and then hung up.",
+            "He dialed 69 and then 23, and then hung up.",
+            [
+                ("He dialed ", False, False, False),
+                ("69 and then 23", False, True, False),
+                (", and then hung up.", False, False, False),
+            ],
+        ),
+        (
+            r"He dialed *69 and then 23\*, and then hung up.",
+            "He dialed *69 and then 23*, and then hung up.",
+            [("He dialed *69 and then 23*, and then hung up.",
+              False, False, False)],
+        ),
+        (
+            "*share a look.\n\nThis is going to be BAD.*",
+            "*share a look.\n\nThis is going to be BAD.*",
+            [("*share a look.\n\nThis is going to be BAD.*",
+              False, False, False)],
+        ),
+        (
+            "*a* and *b*",
+            "a and b",
+            [
+                ("a", False, True, False),
+                (" and ", False, False, False),
+                ("b", False, True, False),
+            ],
+        ),
+        (
+            "word*ital*word",
+            "worditalword",
+            [
+                ("word", False, False, False),
+                ("ital", False, True, False),
+                ("word", False, False, False),
+            ],
+        ),
+        ("snake_case_name", "snake_case_name",
+         [("snake_case_name", False, False, False)]),
+        (
+            "**a** and **b**",
+            "a and b",
+            [
+                ("a", True, False, False),
+                (" and ", False, False, False),
+                ("b", True, False, False),
+            ],
+        ),
+        ("*a**b*", "a**b", [("a**b", False, True, False)]),
+        ("***a** b*", "***a** b*", [("***a** b*", False, False, False)]),
+        ("**a *b**", "a *b", [("a *b", True, False, False)]),
+        ("*italic", "*italic", [("*italic", False, False, False)]),
+        ("****x****", "****x****", [("****x****", False, False, False)]),
+        ("__x__", "__x__", [("__x__", False, False, False)]),
+        ("* *", "* *", [("* *", False, False, False)]),
+        ("**", "**", [("**", False, False, False)]),
+        ("A [[note]] B", "A  B", [("A  B", False, False, False)]),
+        ("A [[multi\nline]] B", "A  B", [("A  B", False, False, False)]),
+        ("A [[unclosed B", "A [[unclosed B",
+         [("A [[unclosed B", False, False, False)]),
+        ("A /* hidden */ B", "A  B", [("A  B", False, False, False)]),
+        ("A /* unclosed B", "A /* unclosed B",
+         [("A /* unclosed B", False, False, False)]),
+        ("A */ B", "A */ B", [("A */ B", False, False, False)]),
+        ("A [[*x*]] B", "A  B", [("A  B", False, False, False)]),
+        ("A /* *x* */ B", "A  B", [("A  B", False, False, False)]),
+        (
+            "**a**b",
+            "ab",
+            [("a", True, False, False), ("b", False, False, False)],
+        ),
+        (
+            "a**b**c",
+            "abc",
+            [
+                ("a", False, False, False),
+                ("b", True, False, False),
+                ("c", False, False, False),
+            ],
+        ),
+    )
+
+    def test_decision_matrix(self):
+        self.assertEqual(len(self.CASES), 40)
+        for source, visible, expected in self.CASES:
+            with self.subTest(source=source):
+                runs = fountain.inline_runs(source)
+                self.assertEqual(fountain.visible_text(source), visible)
+                self.assertEqual(
+                    [(run.text, run.bold, run.italic, run.underline)
+                     for run in runs],
+                    expected,
+                )
+
+    def test_empty_text(self):
+        self.assertEqual(fountain.inline_runs(""), [])
+        self.assertEqual(fountain.visible_text(""), "")
+
+    def test_escaped_note_opener_is_literal(self):
+        self.assertEqual(fountain.visible_text(r"A \[[note]] B"),
+                         "A [[note]] B")
+
+    def test_multiline_and_connected_blank_note_removed(self):
+        source = "A [[multi\n  \nline]] B"
+        self.assertEqual(fountain.visible_text(source), "A  B")
+        self.assertEqual(
+            [(run.text, run.bold, run.italic, run.underline)
+             for run in fountain.inline_runs(source)],
+            [("A  B", False, False, False)],
+        )
+
+    def test_note_uses_first_closing_delimiter(self):
+        self.assertEqual(fountain.visible_text("A [[outer [[inner]] tail"),
+                         "A  tail")
+
+    def test_hidden_spans_are_opaque_to_escapes(self):
+        self.assertEqual(fountain.visible_text("A [[x\\]] B"), "A  B")
+        self.assertEqual(fountain.visible_text("A /* x\\*/ B"), "A  B")
+
+    def test_unclosed_inline_hidden_span_does_not_consume_following_text(self):
+        self.assertEqual(fountain.visible_text("A [[unclosed *x*"),
+                         "A [[unclosed x")
+        self.assertEqual(
+            [(run.text, run.bold, run.italic, run.underline)
+             for run in fountain.inline_runs("A [[unclosed *x*")],
+            [("A [[unclosed ", False, False, False),
+             ("x", False, True, False)],
+        )
+        self.assertEqual(
+            [(run.text, run.bold, run.italic, run.underline)
+             for run in fountain.inline_runs("A /* unclosed *x*")],
+            [("A /* unclosed ", False, False, False),
+             ("x", False, True, False)],
+        )
+
+    def test_multiline_inline_boneyard_removed(self):
+        self.assertEqual(fountain.visible_text("A /* hidden\nmore */ B"),
+                         "A  B")
+
+    def test_title_values_are_tokenized_independently(self):
+        self.assertEqual(fountain.visible_text("[[open"), "[[open")
+        self.assertEqual(fountain.visible_text("close]]"), "close]]")
+
+
+class Lq08AParserTests(unittest.TestCase):
+    def test_stray_boneyard_closer_stays_literal_action(self):
+        script = fountain.parse("INT. ROOM - DAY\n\nHe shrugged. */\n")
+        action = script.elements[1]
+        self.assertEqual(action.type, "Action")
+        self.assertEqual(action.text, "He shrugged. */")
+        self.assertEqual(fountain.visible_text(action.text), "He shrugged. */")
+        self.assertIn("He shrugged. */", fountain.render_pages(script))
+
+    def test_same_line_boneyard_with_trailing_text_is_not_a_block(self):
+        script = fountain.parse("INT. ROOM - DAY\n\n/* hidden */ B\n")
+        action = script.elements[1]
+        self.assertEqual(action.type, "Action")
+        self.assertEqual(action.text, "/* hidden */ B")
+        self.assertEqual(fountain.visible_text(action.text), " B")
+
+    def test_inline_boneyard_removes_only_hidden_content(self):
+        script = fountain.parse(
+            "INT. ROOM - DAY\n\nBefore /* hidden */ after.\n")
+        action = script.elements[1]
+        self.assertEqual(action.type, "Action")
+        self.assertEqual(action.text, "Before /* hidden */ after.")
+        self.assertEqual(fountain.visible_text(action.text), "Before  after.")
+
+    def test_block_close_preserves_trailing_text(self):
+        src = (
+            "INT. ROOM - DAY\n\n"
+            "/*\n"
+            "hidden line\n"
+            "still hidden */ visible text\n"
+        )
+        elements = fountain.parse(src).elements
+        self.assertEqual([e.type for e in elements],
+                         ["Scene Heading", "Boneyard", "Action"])
+        self.assertEqual(elements[1].text, "hidden line\nstill hidden")
+        self.assertEqual(elements[2].text, " visible text")
+        self.assertEqual(fountain.visible_text(elements[2].text),
+                         " visible text")
+
+    def test_unterminated_block_still_hides_to_eof(self):
+        src = "INT. ROOM - DAY\n\n/*\nunterminated\nAfter.\n"
+        self.assertEqual(
+            [(e.type, e.text) for e in fountain.parse(src).elements],
+            [("Scene Heading", "INT. ROOM - DAY")],
+        )
+
+    def test_action_note_continues_over_connected_blank_line(self):
+        src = (
+            "His hand [[This section needs work.\n"
+            "  \n"
+            "Either that or cut it.]] He looks around.\n"
+            "\n"
+            "Next action.\n"
+        )
+        elements = fountain.parse(src).elements
+        self.assertEqual(
+            [(e.type, e.text) for e in elements],
+            [
+                (
+                    "Action",
+                    "His hand [[This section needs work.\n"
+                    "  \n"
+                    "Either that or cut it.]] He looks around.",
+                ),
+                ("Action", "Next action."),
+            ],
+        )
+        self.assertEqual(fountain.visible_text(elements[0].text),
+                         "His hand  He looks around.")
+
+    def test_dialogue_note_continues_over_connected_blank_line(self):
+        src = "ADAM\nHello [[note\n  \nmore]] there.\n"
+        elements = fountain.parse(src).elements
+        self.assertEqual(elements[1].type, "Dialogue")
+        self.assertEqual(elements[1].text, "Hello [[note\n  \nmore]] there.")
+        self.assertEqual(fountain.visible_text(elements[1].text),
+                         "Hello  there.")
+
+    def test_note_continuation_bypasses_line_classification(self):
+        src = (
+            "Action [[note\n"
+            "!not forced\n"
+            "~not lyric\n"
+            "  indented]] after\n"
+        )
+        elements = fountain.parse(src).elements
+        self.assertEqual(len(elements), 1)
+        self.assertEqual(elements[0].type, "Action")
+        self.assertEqual(
+            elements[0].text,
+            "Action [[note\n!not forced\n~not lyric\n  indented]] after",
+        )
+        self.assertEqual(fountain.visible_text(elements[0].text),
+                         "Action  after")
+
+    def test_unconnected_blank_line_terminates_note(self):
+        elements = fountain.parse("A [[note\n\nAfter.\n").elements
+        self.assertEqual(
+            [(e.type, e.text) for e in elements],
+            [("Action", "A [[note"), ("Action", "After.")],
+        )
+        self.assertEqual(fountain.visible_text(elements[0].text), "A [[note")
+        self.assertEqual(fountain.visible_text(elements[1].text), "After.")
+
+    def test_unconnected_blank_line_keeps_note_and_closer_literal(self):
+        elements = fountain.parse("A [[note\n\nmore]] after\n").elements
+        self.assertEqual(
+            [(e.type, e.text) for e in elements],
+            [("Action", "A [[note"), ("Action", "more]] after")],
+        )
+        self.assertEqual(fountain.visible_text(elements[1].text),
+                         "more]] after")
+
+    def test_unterminated_note_is_literal(self):
+        elements = fountain.parse("A [[unclosed\n\nNext.\n").elements
+        self.assertEqual([(e.type, e.text) for e in elements],
+                         [("Action", "A [[unclosed"), ("Action", "Next.")])
+        self.assertEqual(fountain.visible_text(elements[0].text),
+                         "A [[unclosed")
+
+    def test_text_after_closing_note_delimiter_is_visible(self):
+        first = fountain.parse("A [[note]] B\n").elements[0]
+        self.assertEqual(first.type, "Action")
+        self.assertEqual(first.text, "A [[note]] B")
+        self.assertEqual(fountain.visible_text(first.text), "A  B")
+        second = fountain.parse("A [[note\nmore]] after\n").elements[0]
+        self.assertEqual(second.type, "Action")
+        self.assertEqual(second.text, "A [[note\nmore]] after")
+        self.assertEqual(fountain.visible_text(second.text), "A  after")
+
+    def test_single_line_note_comment_behavior_preserved(self):
+        elements = fountain.parse("INT. ROOM - DAY\n\n[[single note]]\n").elements
+        self.assertEqual(
+            [(e.type, e.text) for e in elements],
+            [("Scene Heading", "INT. ROOM - DAY"),
+             ("Comment", "single note")],
+        )
+
+    def test_unclosed_note_does_not_merge_unrelated_elements(self):
+        src = (
+            "INT. ROOM - DAY\n\n"
+            "Action [[unclosed\n"
+            "\n"
+            "INT. OTHER - NIGHT\n\n"
+            "Next.\n"
+        )
+        self.assertEqual(
+            [(e.type, e.text) for e in fountain.parse(src).elements],
+            [
+                ("Scene Heading", "INT. ROOM - DAY"),
+                ("Action", "Action [[unclosed"),
+                ("Scene Heading", "INT. OTHER - NIGHT"),
+                ("Action", "Next."),
+            ],
+        )
+
+
 class PaginationTests(unittest.TestCase):
     def test_explicit_page_break(self):
         pages = fountain.paginate(fountain.parse(load("PageBreaks")).elements)

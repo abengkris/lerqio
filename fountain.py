@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -148,21 +150,84 @@ def _split_title_page(text: str) -> Tuple[Dict[str, List[str]], str]:
     return page, text[first_blank:]
 
 
+def _has_unclosed_note(text: str) -> bool:
+    """Return True if `text` contains an unescaped `[[` with no `]]`."""
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if text.startswith("[[", i):
+            close = text.find("]]", i + 2)
+            if close == -1:
+                return True
+            i = close + 2
+            continue
+        if text.startswith("/*", i):
+            close = text.find("*/", i + 2)
+            if close == -1:
+                i += 2
+                continue
+            i = close + 2
+            continue
+        i += 1
+    return False
+
+
 def _parse_body(body: str, offset: int = 0) -> List[Element]:
-    lines = ("\n" + body).split("\n")
+    source_lines = ("\n" + body).split("\n")
+    lines = deque((line, index + offset)
+                  for index, line in enumerate(source_lines))
     elements: List[Element] = []
     newlines_before = 0
     in_comment_block = False
     in_dialogue_block = False
+    in_note = False
     comment_text: List[str] = []
 
     def last() -> Optional[Element]:
         return elements[-1] if elements else None
 
-    for index, line in enumerate(lines):
-        # Index 0 is a synthetic leading newline; line 1 is the first body line.
-        line_no = index + offset
+    while lines:
+        # Index 0 is a synthetic leading newline; the first entry is line 1.
+        line, line_no = lines.popleft()
         candidate = line.lstrip(" \t")
+
+        # Continue an open note across non-empty lines in Action/Dialogue.
+        if in_note:
+            if line == "":
+                in_note = False
+                # Fall through so the empty line ends the element normally.
+            else:
+                prev = last()
+                if prev is not None:
+                    prev.text = prev.text + "\n" + line
+                    in_note = _has_unclosed_note(prev.text)
+                    newlines_before = 0
+                    continue
+                in_note = False
+
+        # Boneyard interior and close line.
+        if in_comment_block:
+            close_at = candidate.find("*/")
+            if close_at == -1:
+                comment_text.append(line)
+                continue
+            inner = candidate[:close_at]
+            if inner.strip():
+                comment_text.append(inner.strip())
+            in_comment_block = False
+            elements.append(Element("Boneyard", "\n".join(comment_text),
+                                    line_no))
+            comment_text = []
+            newlines_before = 0
+            after = candidate[close_at + 2:]
+            if after.strip():
+                lines.appendleft((after, line_no))
+                newlines_before = 1
+            continue
 
         # Lyrics
         if candidate.startswith("~"):
@@ -179,6 +244,7 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
         # Forced action
         if line.startswith("!"):
             elements.append(Element("Action", line, line_no))
+            in_note = _has_unclosed_note(line)
             newlines_before = 0
             continue
 
@@ -195,12 +261,15 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
             prev = last()
             if prev is not None and prev.type == "Dialogue":
                 prev.text = prev.text + "\n" + line
+                in_note = _has_unclosed_note(prev.text)
             else:
                 elements.append(Element("Dialogue", line, line_no))
+                in_note = _has_unclosed_note(line)
             continue
 
         if INDENT.match(line):
             elements.append(Element("Action", line, line_no))
+            in_note = _has_unclosed_note(line)
             newlines_before = 0
             continue
 
@@ -212,32 +281,18 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
 
         # Open boneyard
         if BONEYARD_OPEN.match(candidate):
-            if BONEYARD_CLOSE.search(candidate):
-                inner = candidate.replace("/*", "").replace("*/", "")
-                in_comment_block = False
-                elements.append(Element("Boneyard", inner, line_no))
-                newlines_before = 0
-            else:
+            close_at = candidate.find("*/", 2)
+            if close_at == -1:
                 in_comment_block = True
                 comment_text = []
-            continue
-
-        # Close boneyard
-        if BONEYARD_CLOSE.search(candidate):
-            inner = candidate.replace("*/", "")
-            if inner.strip():
-                comment_text.append(inner.strip())
-            in_comment_block = False
-            elements.append(Element("Boneyard", "\n".join(comment_text), line_no))
-            comment_text = []
-            newlines_before = 0
-            continue
-
-        if in_comment_block:
-            # Only classification uses the de-indented candidate; Boneyard
-            # content keeps the source line's own indentation.
-            comment_text.append(line)
-            continue
+                continue
+            if not candidate[close_at + 2:].strip():
+                inner = candidate.replace("/*", "").replace("*/", "")
+                elements.append(Element("Boneyard", inner, line_no))
+                newlines_before = 0
+                continue
+            # Visible text follows the closing delimiter; parse as a normal
+            # line so the tokenizer can strip only the hidden span.
 
         # Page break
         if PAGE_BREAK.match(candidate):
@@ -322,7 +377,7 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
         # Character cue
         if (newlines_before > 0 and not candidate.startswith(".")
                 and CHARACTER.match(candidate)):
-            nxt = lines[index + 1] if index + 1 < len(lines) else ""
+            nxt = lines[0][0] if lines else ""
             if nxt != "":
                 newlines_before = 0
                 text_line = candidate
@@ -345,8 +400,10 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
             prev = last()
             if prev is not None and prev.type == "Dialogue":
                 prev.text = prev.text + "\n" + candidate
+                in_note = _has_unclosed_note(prev.text)
             else:
                 elements.append(Element("Dialogue", candidate, line_no))
+                in_note = _has_unclosed_note(candidate)
             continue
 
         # Unseparated lines merge into the previous element
@@ -356,9 +413,12 @@ def _parse_body(body: str, offset: int = 0) -> List[Element]:
                 prev.type = "Action"
             prev.text = prev.text + "\n" + line
             newlines_before = 0
+            if prev.type in ("Action", "Dialogue"):
+                in_note = _has_unclosed_note(prev.text)
             continue
 
         elements.append(Element("Action", line, line_no))
+        in_note = _has_unclosed_note(line)
         newlines_before = 0
 
     return elements
@@ -590,6 +650,190 @@ _BOLD = re.compile(r"(\*{2})([^<>]+)(\*{2})")
 _ITALIC = re.compile(r"(?<!\\)(\*{1})([^<>]+)(\*{1})")
 _UNDERLINE = re.compile(r"(_)([^<>_]+)(_)")
 _INLINE_NOTE = re.compile(r"\[{2}(.*?)\]{2}")
+
+_STYLE_BOLD = 1
+_STYLE_ITALIC = 2
+_STYLE_UNDERLINE = 4
+
+
+@dataclass(frozen=True)
+class InlineRun:
+    text: str
+    bold: bool = False
+    italic: bool = False
+    underline: bool = False
+
+
+def _is_punctuation(ch: str) -> bool:
+    return not ch.isspace() and unicodedata.category(ch)[0] in ("P", "S")
+
+
+def _delimiter_style(ch: str, width: int) -> int:
+    if ch == "*":
+        if width == 1:
+            return _STYLE_ITALIC
+        if width == 2:
+            return _STYLE_BOLD
+        if width == 3:
+            return _STYLE_BOLD | _STYLE_ITALIC
+    elif ch == "_" and width == 1:
+        return _STYLE_UNDERLINE
+    return 0
+
+
+def inline_runs(text: str) -> List[InlineRun]:
+    """Tokenize one line/element into styled visible runs."""
+    chars: List[str] = []
+    deleted: List[bool] = []
+    spans: List[Tuple[int, int, int]] = []
+    stack: List[Tuple[str, int, int, int]] = []  # char, width, style, start_atom
+    n = len(text)
+    i = 0
+
+    def emit(ch: str) -> None:
+        chars.append(ch)
+        deleted.append(False)
+
+    while i < n:
+        ch = text[i]
+
+        if ch == "\\":
+            if i + 1 < n:
+                escaped = text[i + 1]
+                if escaped == "\n":
+                    stack.clear()
+                emit(escaped)
+                i += 2
+            else:
+                emit(ch)
+                i += 1
+            continue
+
+        if text.startswith("[[", i):
+            close = text.find("]]", i + 2)
+            if close != -1:
+                i = close + 2
+                continue
+            emit("[")
+            emit("[")
+            i += 2
+            continue
+
+        if text.startswith("/*", i):
+            close = text.find("*/", i + 2)
+            if close != -1:
+                i = close + 2
+                continue
+            emit("/")
+            emit("*")
+            i += 2
+            continue
+
+        if ch == "\n":
+            stack.clear()
+            emit(ch)
+            i += 1
+            continue
+
+        if ch in ("*", "_"):
+            j = i + 1
+            while j < n and text[j] == ch:
+                j += 1
+            width = j - i
+            style = _delimiter_style(ch, width)
+            if style == 0:
+                for _ in range(width):
+                    emit(ch)
+                i = j
+                continue
+
+            prev = text[i - 1] if i > 0 else " "
+            nxt = text[j] if j < n else " "
+            prev_ws = prev.isspace()
+            next_ws = nxt.isspace()
+            prev_punct = _is_punctuation(prev)
+            next_punct = _is_punctuation(nxt)
+            left = (not next_ws) and (
+                (not next_punct) or prev_ws or prev_punct)
+            right = (not prev_ws) and (
+                (not prev_punct) or next_ws or next_punct)
+            if ch == "*":
+                can_open = left
+                can_close = right
+            else:
+                can_open = left and ((not right) or prev_punct)
+                can_close = right and ((not left) or next_punct)
+
+            start_atom = len(chars)
+            for _ in range(width):
+                emit(ch)
+            end_atom = len(chars)
+
+            if can_close:
+                match_idx = None
+                for k in range(len(stack) - 1, -1, -1):
+                    entry = stack[k]
+                    if (entry[0] == ch and entry[1] == width
+                            and start_atom > entry[3] + entry[1]):
+                        match_idx = k
+                        break
+                if match_idx is not None:
+                    opener = stack[match_idx]
+                    spans.append((opener[3] + opener[1], start_atom,
+                                  opener[2]))
+                    for p in range(opener[3], opener[3] + opener[1]):
+                        deleted[p] = True
+                    for p in range(start_atom, end_atom):
+                        deleted[p] = True
+                    del stack[match_idx:]
+                    i = j
+                    continue
+
+            if can_open:
+                stack.append((ch, width, style, start_atom))
+            i = j
+            continue
+
+        emit(ch)
+        i += 1
+
+    masks = [0] * len(chars)
+    for start, end, style in spans:
+        for pos in range(start, end):
+            masks[pos] |= style
+
+    runs: List[InlineRun] = []
+    run_chars: List[str] = []
+    run_style = 0
+    started = False
+    for pos, atom in enumerate(chars):
+        if deleted[pos]:
+            continue
+        style = masks[pos]
+        if started and style != run_style:
+            runs.append(InlineRun(
+                "".join(run_chars),
+                bold=bool(run_style & _STYLE_BOLD),
+                italic=bool(run_style & _STYLE_ITALIC),
+                underline=bool(run_style & _STYLE_UNDERLINE),
+            ))
+            run_chars = []
+        started = True
+        run_style = style
+        run_chars.append(atom)
+    if started:
+        runs.append(InlineRun(
+            "".join(run_chars),
+            bold=bool(run_style & _STYLE_BOLD),
+            italic=bool(run_style & _STYLE_ITALIC),
+            underline=bool(run_style & _STYLE_UNDERLINE),
+        ))
+    return runs
+
+
+def visible_text(text: str) -> str:
+    """Return the visible text of `text` with hidden spans removed."""
+    return "".join(run.text for run in inline_runs(text))
 
 
 def inline(text: str) -> str:
