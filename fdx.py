@@ -11,7 +11,7 @@ import re
 from typing import List, Optional, Tuple
 from xml.sax.saxutils import escape, quoteattr
 
-from fountain import Element, Script
+from fountain import Element, Script, inline_runs
 
 # Element type -> Final Draft paragraph type
 PARAGRAPH_TYPES = {
@@ -24,13 +24,6 @@ PARAGRAPH_TYPES = {
     "Lyrics": "Lyrics",
 }
 
-STYLE_PATTERNS = [
-    (re.compile(r"\*\*\*(.+?)\*\*\*"), "Bold+Italic"),
-    (re.compile(r"\*\*(.+?)\*\*"), "Bold"),
-    (re.compile(r"(?<!\\)\*(.+?)\*"), "Italic"),
-    (re.compile(r"_(.+?)_"), "Underline"),
-]
-
 TITLE_PAGE_FIELDS = [
     ("title", "Title"),
     ("credit", "Credit"),
@@ -42,34 +35,31 @@ TITLE_PAGE_FIELDS = [
 ]
 
 
-def _styled_segments(text: str) -> List[Tuple[str, Optional[str]]]:
-    """Split Fountain inline markup into (text, fdx style) runs."""
-    segments: List[Tuple[str, Optional[str]]] = []
-    pos = 0
-    while pos < len(text):
-        earliest = None
-        for pattern, style in STYLE_PATTERNS:
-            m = pattern.search(text, pos)
-            if m and (earliest is None or m.start() < earliest[0]):
-                earliest = (m.start(), m.end(), m.group(1), style)
-        if earliest is None:
-            segments.append((text[pos:], None))
-            break
-        start, end, inner, style = earliest
-        if start > pos:
-            segments.append((text[pos:start], None))
-        segments.append((inner, style))
-        pos = end
-    return [s for s in segments if s[0]]
+def _style_name(bold: bool, italic: bool, underline: bool) -> Optional[str]:
+    names: List[str] = []
+    if bold:
+        names.append("Bold")
+    if italic:
+        names.append("Italic")
+    if underline:
+        names.append("Underline")
+    return "+".join(names) or None
 
 
 def _text_nodes(text: str, indent: str = "      ") -> List[str]:
     """Emit one <Text> per line, with a trailing newline between lines."""
-    lines = text.split("\n")
+    lines: List[List[Tuple[str, Optional[str]]]] = [[]]
+    for run in inline_runs(text):
+        style = _style_name(run.bold, run.italic, run.underline)
+        parts = run.text.split("\n")
+        for part_index, part in enumerate(parts):
+            if part:
+                lines[-1].append((part, style))
+            if part_index < len(parts) - 1:
+                lines.append([])
     out: List[str] = []
-    for index, line in enumerate(lines):
+    for index, segments in enumerate(lines):
         suffix = "\n" if index < len(lines) - 1 else ""
-        segments = _styled_segments(line)
         if not segments:
             segments = [("", None)]
         for seg_index, (value, style) in enumerate(segments):
