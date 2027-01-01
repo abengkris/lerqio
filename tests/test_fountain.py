@@ -824,6 +824,152 @@ class PaginationTests(unittest.TestCase):
         self.assertIn("dual-dialogue-right", body)
 
 
+def char_styles(runs):
+    return [(ch, r.bold, r.italic, r.underline) for r in runs for ch in r.text]
+
+class Lq08EPaginationAnalysisTests(unittest.TestCase):
+    def test_height_ignores_inline_markup(self):
+        plain = fountain.Element("Action", "A short action line.")
+        styled = fountain.Element(
+            "Action", "**A short** *action* _line._")
+        self.assertEqual(fountain._height(plain), fountain._height(styled))
+
+    def test_height_ignores_hidden_content(self):
+        plain = fountain.Element("Action", "Visible text here.")
+        noted = fountain.Element(
+            "Action", "Visible [[note text]] text /* boneyard */ here.")
+        self.assertEqual(fountain._height(plain), fountain._height(noted))
+
+    def test_wrapped_lines_measures_visible_text(self):
+        self.assertEqual(
+            fountain._wrapped_lines("**bold** text", 20),
+            fountain._wrapped_lines("bold text", 20))
+        self.assertEqual(
+            fountain._wrapped_lines("visible /* boneyard */ text", 20),
+            fountain._wrapped_lines("visible  text", 20))
+
+    def test_page_count_ignores_inline_markup(self):
+        plain = ["Action line %d." % i for i in range(60)]
+        styled = ["**Action line %d.**" % i for i in range(60)]
+        plain_pages = fountain.paginate(fountain.parse(
+            "INT. ROOM - DAY\n\n" + "\n\n".join(plain)).elements)
+        styled_pages = fountain.paginate(fountain.parse(
+            "INT. ROOM - DAY\n\n" + "\n\n".join(styled)).elements)
+        self.assertGreater(len(styled_pages), 1)
+        self.assertEqual([len(p) for p in plain_pages],
+                         [len(p) for p in styled_pages])
+
+    def test_page_count_ignores_hidden_content(self):
+        base = ["Action line %d." % i for i in range(60)]
+        noted = list(base)
+        noted[0] = noted[0] + " [[ignore me]]"
+        plain_pages = fountain.paginate(fountain.parse(
+            "INT. ROOM - DAY\n\n" + "\n\n".join(base)).elements)
+        noted_pages = fountain.paginate(fountain.parse(
+            "INT. ROOM - DAY\n\n" + "\n\n".join(noted)).elements)
+        self.assertEqual([len(p) for p in plain_pages],
+                         [len(p) for p in noted_pages])
+
+    def test_serialize_runs_round_trip(self):
+        samples = [
+            "plain text", "**bold**", "*italic*", "_underline_",
+            "***bold italic***", "**a *b* c**", "_a **b** c_",
+            "**bold.** next. *it.*", "a\n**b** _c_",
+            "**a** **b** **c**",
+        ]
+        for sample in samples:
+            runs = fountain.inline_runs(sample)
+            serialized = fountain._serialize_runs(runs)
+            self.assertEqual(char_styles(runs),
+                             char_styles(fountain.inline_runs(serialized)),
+                             sample)
+
+    def test_slice_runs_preserves_characters_and_styles(self):
+        runs = fountain.inline_runs("**Bold start. *Italic.* End.**")
+        visible = "".join(r.text for r in runs)
+        for offset in range(1, len(visible)):
+            left = fountain._slice_runs(runs, 0, offset)
+            right = fountain._slice_runs(runs, offset, len(visible))
+            self.assertEqual("".join(r.text for r in left + right), visible)
+            self.assertEqual(char_styles(left + right), char_styles(runs))
+
+    def test_split_dialogue_keeps_style_on_fragments(self):
+        speech = "**" + " ".join(
+            "Sentence %d." % i for i in range(1, 40)) + "**"
+        pre_runs, post_runs = fountain._split_dialogue_runs(
+            fountain.Element("Dialogue", speech), 1)
+        self.assertTrue(pre_runs)
+        self.assertTrue(post_runs)
+        self.assertTrue(all(r.bold for r in pre_runs))
+        self.assertTrue(all(r.bold for r in post_runs))
+        self.assertEqual("".join(r.text for r in pre_runs + post_runs),
+                         fountain.visible_text(speech))
+
+    def test_split_dialogue_leaks_no_delimiters(self):
+        speech = "**" + " ".join(
+            "Sentence %d." % i for i in range(1, 40)) + "**"
+        pre_runs, post_runs = fountain._split_dialogue_runs(
+            fountain.Element("Dialogue", speech), 1)
+        pre = fountain._serialize_fragment(pre_runs)
+        post = fountain._serialize_fragment(post_runs)
+        self.assertEqual(
+            fountain.visible_text(pre) + fountain.visible_text(post),
+            fountain.visible_text(speech))
+        for piece in (pre, post):
+            self.assertNotIn("*", fountain.visible_text(piece))
+            self.assertNotIn("_", fountain.visible_text(piece))
+            self.assertTrue(all(r.bold or r.text.isspace()
+                                for r in fountain.inline_runs(piece)))
+
+    def test_split_dialogue_without_sentences_returns_whole_text(self):
+        element = fountain.Element("Dialogue", "no sentence boundary here")
+        pre, post = fountain._split_dialogue(element, 1)
+        self.assertEqual(pre, "")
+        self.assertEqual(post, element.text)
+
+    def test_paginate_preserves_dialogue_text_across_pages(self):
+        filler = "\n\n".join("Action %d." % i for i in range(40))
+        speech = "**" + " ".join(
+            "Speech sentence %d." % i for i in range(1, 60)) + "**"
+        src = "INT. ROOM - DAY\n\n%s\n\nBOB\n%s\n" % (filler, speech)
+        script = fountain.parse(src)
+        pages = fountain.paginate(script.elements)
+        self.assertGreater(len(pages), 1)
+        dialogue = [el for page in pages for el in page
+                    if el.type == "Dialogue"]
+        self.assertGreater(len(dialogue), 1)
+        self.assertEqual(
+            "".join(fountain._element_visible_text(el) for el in dialogue),
+            fountain.visible_text(speech))
+        for el in dialogue:
+            runs = fountain.inline_runs(el.text)
+            self.assertTrue(runs)
+            self.assertTrue(all(r.bold or r.text.isspace() for r in runs),
+                            el.text)
+        canonical = [el.text for el in script.elements
+                     if el.type == "Dialogue"]
+        self.assertEqual(canonical, [speech])
+
+    def test_analyse_uses_visible_text(self):
+        src = ("INT. **LAB** - DAY [[note]]\n\n"
+               "@**Bob**\n\nHello **there**.\n")
+        info = fountain.analyse(fountain.parse(src))
+        scene = info["scenes"][0]
+        self.assertEqual(scene["heading"], "INT. LAB - DAY")
+        self.assertEqual(scene["prefix"], "INT")
+        self.assertEqual(scene["location"], "LAB")
+        self.assertEqual(scene["time"], "DAY")
+        self.assertEqual([c["name"] for c in info["characters"]], ["Bob"])
+
+    def test_analyse_heading_without_markup_is_unchanged(self):
+        s = fountain.parse(load("Simple"))
+        info = fountain.analyse(s)
+        headings = [el.text for el in s.elements
+                    if el.type == "Scene Heading"]
+        self.assertEqual([sc["heading"] for sc in info["scenes"]],
+                         [h.strip() for h in headings])
+
+
 class AnalyseTests(unittest.TestCase):
     def test_scene_parsing(self):
         s = fountain.parse(load("Simple"))
