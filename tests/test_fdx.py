@@ -1,5 +1,6 @@
 import unittest
 import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
 from pathlib import Path
 
 import fdx
@@ -88,6 +89,375 @@ class FdxTests(unittest.TestCase):
         out = fdx.to_fdx(fountain.parse(load("Big Fish")))
         root = ET.fromstring(out)
         self.assertGreater(len(root.findall("Content/Paragraph")), 100)
+
+
+class FdxInlineTests(unittest.TestCase):
+    def _action_runs(self, body):
+        src = "INT. ROOM - DAY\n\n%s\n" % body
+        root = ET.fromstring(fdx.to_fdx(fountain.parse(src)))
+        actions = [p for p in root.findall("Content/Paragraph")
+                   if p.attrib.get("Type") == "Action"]
+        self.assertEqual(len(actions), 1)
+        return [(t.text or "", t.attrib.get("Style"))
+                for t in actions[0].findall("Text")]
+
+    def test_basic_and_combined_styles(self):
+        cases = (
+            ("plain text", [("plain text", None)]),
+            ("*italic*", [("italic", "Italic")]),
+            ("**bold**", [("bold", "Bold")]),
+            ("_under_", [("under", "Underline")]),
+            ("***both***", [("both", "Bold+Italic")]),
+            (
+                "**bold _under_**",
+                [("bold ", "Bold"), ("under", "Bold+Underline")],
+            ),
+            (
+                "*italic _under_*",
+                [("italic ", "Italic"), ("under", "Italic+Underline")],
+            ),
+            (
+                "_***all***_",
+                [("all", "Bold+Italic+Underline")],
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self._action_runs(source), expected)
+
+    def test_style_name_order(self):
+        self.assertIsNone(fdx._style_name(False, False, False))
+        self.assertEqual(fdx._style_name(True, False, False), "Bold")
+        self.assertEqual(fdx._style_name(False, True, False), "Italic")
+        self.assertEqual(fdx._style_name(False, False, True), "Underline")
+        self.assertEqual(fdx._style_name(True, True, False), "Bold+Italic")
+        self.assertEqual(fdx._style_name(True, False, True), "Bold+Underline")
+        self.assertEqual(fdx._style_name(False, True, True),
+                         "Italic+Underline")
+        self.assertEqual(fdx._style_name(True, True, True),
+                         "Bold+Italic+Underline")
+
+    def test_nested_formatting_and_adjacent_runs(self):
+        cases = (
+            (
+                "**bold *bold italic* bold**",
+                [
+                    ("bold ", "Bold"),
+                    ("bold italic", "Bold+Italic"),
+                    (" bold", "Bold"),
+                ],
+            ),
+            (
+                "*italic **bold italic** italic*",
+                [
+                    ("italic ", "Italic"),
+                    ("bold italic", "Bold+Italic"),
+                    (" italic", "Italic"),
+                ],
+            ),
+            (
+                "_under **bold** and ***all***_",
+                [
+                    ("under ", "Underline"),
+                    ("bold", "Bold+Underline"),
+                    (" and ", "Underline"),
+                    ("all", "Bold+Italic+Underline"),
+                ],
+            ),
+            (
+                "**a *b* c** then *d **e** f*",
+                [
+                    ("a ", "Bold"),
+                    ("b", "Bold+Italic"),
+                    (" c", "Bold"),
+                    (" then ", None),
+                    ("d ", "Italic"),
+                    ("e", "Bold+Italic"),
+                    (" f", "Italic"),
+                ],
+            ),
+            (
+                "**bold**_under_*italic*",
+                [
+                    ("bold", "Bold"),
+                    ("under", "Underline"),
+                    ("italic", "Italic"),
+                ],
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self._action_runs(source), expected)
+
+    def test_escaped_and_xml_sensitive_text(self):
+        cases = (
+            (r"\*literal\*", "*literal*"),
+            (r"\_literal\_", "_literal_"),
+            (r"\*\*\*", "***"),
+            ('He said "hi" & <left> > \'x\'.',
+             'He said "hi" & <left> > \'x\'.'),
+            (r"**\*a\* & <b>**", "*a* & <b>"),
+            ("&amp;", "&amp;"),
+        )
+        for source, expected_text in cases:
+            with self.subTest(source=source):
+                src = "INT. ROOM - DAY\n\n%s\n" % source
+                out = fdx.to_fdx(fountain.parse(src))
+                root = ET.fromstring(out)
+                action = [p for p in root.findall("Content/Paragraph")
+                          if p.attrib.get("Type") == "Action"][0]
+                text = "".join(t.text or "" for t in action.findall("Text"))
+                self.assertEqual(text, expected_text)
+                self.assertNotIn("<strong>", out)
+                self.assertNotIn("<em>", out)
+        styled = self._action_runs(r"**\*a\* & <b>**")
+        self.assertEqual(styled, [("*a* & <b>", "Bold")])
+
+    def test_hidden_notes_and_boneyards_removed(self):
+        cases = (
+            ("A [[note]] B", [("A  B", None)]),
+            ("A [[multi\nline]] B", [("A  B", None)]),
+            ("A /* hidden */ B", [("A  B", None)]),
+            ("A /* multi\nline */ B", [("A  B", None)]),
+            (
+                "Before [[note]] middle /* boneyard */ after.",
+                [("Before  middle  after.", None)],
+            ),
+            (
+                "A [[*x*]] B /* **z** */ C",
+                [("A  B  C", None)],
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                src = "INT. ROOM - DAY\n\n%s\n" % source
+                out = fdx.to_fdx(fountain.parse(src))
+                root = ET.fromstring(out)
+                self.assertEqual(self._action_runs(source), expected)
+                for hidden in ("note", "hidden", "multi", "boneyard",
+                               "line", "x*", "**z**"):
+                    self.assertNotIn(hidden, " ".join(
+                        t.text or "" for t in root.iter("Text")))
+                ET.fromstring(out)
+
+    def test_block_boneyard_removed(self):
+        src = (
+            "INT. ROOM - DAY\n\n"
+            "/*\n"
+            "hidden block boneyard\n"
+            "*/\n\n"
+            "Visible *action*.\n"
+        )
+        out = fdx.to_fdx(fountain.parse(src))
+        root = ET.fromstring(out)
+        all_text = " ".join(t.text or "" for t in root.iter("Text"))
+        self.assertNotIn("hidden block", all_text)
+        action = [p for p in root.findall("Content/Paragraph")
+                  if p.attrib.get("Type") == "Action"][0]
+        self.assertEqual(
+            [(t.attrib.get("Style"), t.text) for t in action.findall("Text")],
+            [(None, "Visible "), ("Italic", "action"), (None, ".")],
+        )
+
+    def test_unterminated_hidden_spans_follow_tokenizer(self):
+        cases = (
+            ("A [[unclosed B", [("A [[unclosed B", None)]),
+            ("A /* unclosed B", [("A /* unclosed B", None)]),
+            ("A */ B", [("A */ B", None)]),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self._action_runs(source), expected)
+        self.assertEqual(
+            self._action_runs("A [[unclosed *x*"),
+            [("A [[unclosed ", None), ("x", "Italic")],
+        )
+        self.assertEqual(
+            fdx.to_fdx(fountain.parse(
+                "INT. ROOM - DAY\n\nA [[unclosed B\n")).count("[["),
+            1,
+        )
+
+    def test_whitespace_and_newlines(self):
+        self.assertEqual(self._action_runs("A  B   C"), [("A  B   C", None)])
+        self.assertEqual(self._action_runs("  spaced  "),
+                         [("  spaced  ", None)])
+        self.assertEqual(self._action_runs("A [[note]] B"),
+                         [("A  B", None)])
+        self.assertEqual(
+            self._action_runs("Line one\nLine two"),
+            [("Line one\n", None), ("Line two", None)],
+        )
+        self.assertEqual(
+            self._action_runs("*a*\n**b** _c_"),
+            [("a\n", "Italic"), ("b", "Bold"), (" ", None),
+             ("c", "Underline")],
+        )
+        self.assertEqual(
+            self._action_runs("**a\nb**"),
+            [("**a\n", None), ("b**", None)],
+        )
+
+    def test_empty_line_emits_empty_text_node(self):
+        self.assertEqual(fdx._text_nodes("a\n\nb"),
+                         [
+                             "      <Text>a\n</Text>",
+                             "      <Text>\n</Text>",
+                             "      <Text>b</Text>",
+                         ])
+        self.assertEqual(fdx._text_nodes(""), ["      <Text></Text>"])
+
+
+class _HtmlActionExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.in_action = False
+        self.depth = 0
+        self.styles = []
+        self.chars = []
+
+    def _style(self):
+        names = []
+        if "strong" in self.styles:
+            names.append("Bold")
+        if "em" in self.styles:
+            names.append("Italic")
+        if "u" in self.styles:
+            names.append("Underline")
+        return "+".join(names) or None
+
+    def handle_starttag(self, tag, attrs):
+        if self.in_action:
+            if tag == "p":
+                self.depth += 1
+            elif tag == "br":
+                self.chars.append(("\n", None))
+            elif tag in ("strong", "em", "u"):
+                self.styles.append(tag)
+            return
+        if tag == "p" and "action" in dict(attrs).get("class", "").split():
+            self.in_action = True
+            self.depth = 1
+
+    def handle_endtag(self, tag):
+        if not self.in_action:
+            return
+        if tag == "p":
+            self.depth -= 1
+            if self.depth == 0:
+                self.in_action = False
+                self.styles = []
+        elif tag in ("strong", "em", "u"):
+            for index in range(len(self.styles) - 1, -1, -1):
+                if self.styles[index] == tag:
+                    del self.styles[index]
+                    break
+
+    def handle_data(self, data):
+        if self.in_action:
+            style = self._style()
+            for ch in data:
+                self.chars.append((ch, None if ch == "\n" else style))
+
+
+def _style_from_flags(run):
+    names = []
+    if run.bold:
+        names.append("Bold")
+    if run.italic:
+        names.append("Italic")
+    if run.underline:
+        names.append("Underline")
+    return "+".join(names) or None
+
+
+def _expected_chars(source):
+    chars = []
+    for run in fountain.inline_runs(source):
+        style = _style_from_flags(run)
+        for ch in run.text:
+            chars.append((ch, None if ch == "\n" else style))
+    return chars
+
+
+def _fdx_action_chars(root):
+    action = [p for p in root.findall("Content/Paragraph")
+              if p.attrib.get("Type") == "Action"][0]
+    chars = []
+    for node in action.findall("Text"):
+        style = node.attrib.get("Style")
+        for ch in node.text or "":
+            chars.append((ch, None if ch == "\n" else style))
+    return chars
+
+
+class FdxHtmlParityTests(unittest.TestCase):
+    SOURCES = (
+        "**bold *italic* bold** and _under_",
+        "A [[note]] B /* hidden */ C",
+        "Before [[*secret*]] middle /* **drop** */ after.",
+        r'\*literal\* and \_under\_ & <tag> "quoted"',
+        "_**BRICK & STEEL**_",
+        "*a*\n**b** _c_",
+        "*a\nb* literal",
+        "***all*** _***triple***_",
+    )
+
+    def test_html_and_fdx_follow_tokenizer_semantics(self):
+        for source in self.SOURCES:
+            with self.subTest(source=source):
+                script = fountain.parse("INT. ROOM - DAY\n\n%s\n" % source)
+                self.assertEqual(script.elements[1].type, "Action")
+                self.assertEqual(script.elements[1].text, source)
+                expected = _expected_chars(source)
+                self.assertEqual("".join(ch for ch, _ in expected),
+                                 fountain.visible_text(source))
+
+                html_out = fountain.render_pages(script)
+                extractor = _HtmlActionExtractor()
+                extractor.feed(html_out)
+                extractor.close()
+                self.assertEqual(extractor.chars, expected)
+
+                fdx_out = fdx.to_fdx(script)
+                root = ET.fromstring(fdx_out)
+                self.assertEqual(_fdx_action_chars(root), expected)
+
+    def test_hidden_content_absent_from_both_renderers(self):
+        source = "Before [[secret note]] middle /* secret boneyard */ after."
+        script = fountain.parse("INT. ROOM - DAY\n\n%s\n" % source)
+        html_out = fountain.render_pages(script)
+        fdx_out = fdx.to_fdx(script)
+        self.assertNotIn("secret", html_out)
+        self.assertNotIn("secret", fdx_out)
+        self.assertEqual(
+            "".join(t.text or "" for t in ET.fromstring(fdx_out).iter("Text")),
+            "INT. ROOM - DAY" + "Before  middle  after.",
+        )
+
+    def test_html_escaping_and_fdx_entities_match(self):
+        source = "**a & <b> \"q\" 'p'**"
+        script = fountain.parse("INT. ROOM - DAY\n\n%s\n" % source)
+        html_out = fountain.render_pages(script)
+        fdx_out = fdx.to_fdx(script)
+        self.assertIn("&amp;", html_out)
+        self.assertIn("&lt;b&gt;", html_out)
+        self.assertNotIn("<b>", html_out)
+        root = ET.fromstring(fdx_out)
+        action = [p for p in root.findall("Content/Paragraph")
+                  if p.attrib.get("Type") == "Action"][0]
+        node = action.find("Text")
+        self.assertEqual(node.text, 'a & <b> "q" \'p\'')
+        self.assertEqual(node.attrib.get("Style"), "Bold")
+        extractor = _HtmlActionExtractor()
+        extractor.feed(html_out)
+        extractor.close()
+        self.assertEqual(extractor.chars, _expected_chars(source))
+        self.assertEqual(_fdx_action_chars(root), _expected_chars(source))
+
+    def test_no_legacy_scanner_remains(self):
+        self.assertFalse(hasattr(fdx, "STYLE_PATTERNS"))
+        self.assertFalse(hasattr(fdx, "_styled_segments"))
 
 
 if __name__ == "__main__":
