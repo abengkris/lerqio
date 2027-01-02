@@ -921,6 +921,25 @@ class Lq08EPaginationAnalysisTests(unittest.TestCase):
             self.assertTrue(all(r.bold or r.text.isspace()
                                 for r in fountain.inline_runs(piece)))
 
+    def test_serialize_runs_separates_adjacent_star_tokens(self):
+        runs = [fountain.InlineRun("a", bold=True),
+                fountain.InlineRun("b", italic=True)]
+        serialized = fountain._serialize_runs(runs)
+        self.assertIn("/**/", serialized)
+        self.assertEqual(char_styles(runs),
+                         char_styles(fountain.inline_runs(serialized)))
+
+    def test_serialize_fragment_falls_back_to_escaped_visible_text(self):
+        # A literal "_" run that is italic, followed by plain text, cannot be
+        # serialized back to markup that re-tokenizes with the same styles.
+        runs = [fountain.InlineRun("_", italic=True),
+                fountain.InlineRun("a")]
+        serialized = fountain._serialize_runs(runs)
+        self.assertNotEqual(fountain.visible_text(serialized), "_a")
+        self.assertEqual(fountain._serialize_fragment(runs), "\\_a")
+        self.assertEqual(fountain.visible_text(
+            fountain._serialize_fragment(runs)), "_a")
+
     def test_split_dialogue_without_sentences_returns_whole_text(self):
         element = fountain.Element("Dialogue", "no sentence boundary here")
         pre, post = fountain._split_dialogue(element, 1)
