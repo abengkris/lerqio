@@ -31,6 +31,8 @@ class Element:
     dual: bool = False
     centered: bool = False
     section_depth: int = 0
+    _runs: Optional[List["InlineRun"]] = field(
+        default=None, init=False, repr=False, compare=False)
 
 
 @dataclass
@@ -459,7 +461,7 @@ def _width_chars(element_type: str) -> int:
     return max(1, int(WIDTHS.get(element_type, 430) * CHARS_PER_POINT))
 
 
-def _wrapped_lines(text: str, max_chars: int) -> int:
+def _wrapped_visible_lines(text: str, max_chars: int) -> int:
     total = 0
     for raw in text.split("\n"):
         words = raw.split(" ")
@@ -486,10 +488,27 @@ def _wrapped_lines(text: str, max_chars: int) -> int:
     return total
 
 
+def _wrapped_lines(text: str, max_chars: int) -> int:
+    return _wrapped_visible_lines(visible_text(text), max_chars)
+
+
+def _element_runs(element: Element) -> List["InlineRun"]:
+    if element._runs is not None:
+        return element._runs
+    return inline_runs(element.text)
+
+
+def _element_visible_text(element: Element) -> str:
+    if element._runs is not None:
+        return "".join(run.text for run in element._runs)
+    return visible_text(element.text)
+
+
 def _height(element: Element) -> int:
-    if not element.text:
+    text = _element_visible_text(element)
+    if not text:
         return 0
-    lines = _wrapped_lines(element.text, _width_chars(element.type))
+    lines = _wrapped_visible_lines(text, _width_chars(element.type))
     return lines * LINE_HEIGHT
 
 
@@ -505,19 +524,148 @@ def _is_dialogue_block(elements: List[Element], start: int) -> int:
     return j
 
 
-def _split_dialogue(element: Element, available_lines: int) -> Tuple[str, str]:
-    """Split dialogue text at a sentence boundary that fits available lines."""
-    sentences = re.findall(r".+?[.!?]+\s*", element.text)
+_FOUNTAIN_ESCAPES = set("\\*_[]/")
+
+def _escape_visible_text(text: str) -> str:
+    out: List[str] = []
+    for ch in text:
+        if ch in _FOUNTAIN_ESCAPES:
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+def _slice_runs(runs: List["InlineRun"], start: int,
+                end: int) -> List["InlineRun"]:
+    sliced: List["InlineRun"] = []
+    pos = 0
+    for run in runs:
+        run_end = pos + len(run.text)
+        lo = max(start, pos)
+        hi = min(end, run_end)
+        if lo < hi:
+            sliced.append(InlineRun(
+                run.text[lo - pos:hi - pos],
+                bold=run.bold, italic=run.italic, underline=run.underline))
+        pos = run_end
+        if pos >= end:
+            break
+    return sliced
+
+def _serialize_runs(runs: List["InlineRun"]) -> str:
+    """Serialize styled runs back to balanced Fountain inline markup."""
+    chars: List[str] = []
+    masks: List[int] = []
+    for run in runs:
+        mask = ((1 if run.bold else 0) | (2 if run.italic else 0)
+                | (4 if run.underline else 0))
+        for ch in run.text:
+            chars.append(ch)
+            masks.append(mask)
+    n = len(chars)
+    groups: Dict[Tuple[int, int, str], List[int]] = {}
+    for bit in (1, 2, 4):
+        i = 0
+        while i < n:
+            if chars[i] == "\n" or not (masks[i] & bit):
+                i += 1
+                continue
+            start = i
+            while i < n and chars[i] != "\n" and (masks[i] & bit):
+                i += 1
+            end = i
+            while start < end and chars[start].isspace():
+                start += 1
+            while end > start and chars[end - 1].isspace():
+                end -= 1
+            if start < end:
+                key = (start, end, "_" if bit == 4 else "*")
+                groups.setdefault(key, []).append(bit)
+    intervals: List[Tuple[int, int, str, int]] = []
+    for (start, end, delimiter_char), bits in groups.items():
+        if delimiter_char == "_":
+            token, priority = "_", 1
+        else:
+            combined = 0
+            for bit in bits:
+                combined |= bit
+            if combined == 3:
+                token = "***"
+            elif combined == 1:
+                token = "**"
+            else:
+                token = "*"
+            priority = 0
+        intervals.append((start, end, token, priority))
+    starts: Dict[int, List[Tuple[int, str, int]]] = {}
+    for start, end, token, priority in intervals:
+        starts.setdefault(start, []).append((end, token, priority))
+    out: List[str] = []
+    stack: List[Tuple[int, str]] = []
+    last_star_token = False
+
+    def emit_token(token: str) -> None:
+        nonlocal last_star_token
+        is_star = token[0] == "*"
+        if is_star and last_star_token:
+            out.append("/**/")
+        out.append(token)
+        last_star_token = is_star
+
+    for pos in range(n + 1):
+        while stack and stack[-1][0] == pos:
+            emit_token(stack.pop()[1])
+        if pos == n:
+            break
+        for end, token, priority in sorted(
+                starts.get(pos, []), key=lambda item: (-item[0], item[2])):
+            emit_token(token)
+            stack.append((end, token))
+        ch = chars[pos]
+        if ch in _FOUNTAIN_ESCAPES:
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+        last_star_token = False
+    while stack:
+        emit_token(stack.pop()[1])
+    return "".join(out)
+
+def _serialize_fragment(runs: List["InlineRun"]) -> str:
+    visible = "".join(run.text for run in runs)
+    serialized = _serialize_runs(runs)
+    if visible_text(serialized) != visible:
+        return _escape_visible_text(visible)
+    return serialized
+
+def _split_dialogue_runs(element: Element,
+                         available_lines: int
+                         ) -> Tuple[List["InlineRun"], List["InlineRun"]]:
+    runs = _element_runs(element)
+    visible = "".join(run.text for run in runs)
+    sentences = re.findall(r".+?[.!?]+\s*", visible)
     if not sentences:
-        return "", element.text
+        return [], runs
+    matched = len("".join(sentences))
+    if matched < len(visible):
+        sentences.append(visible[matched:])
     max_chars = _width_chars(element.type)
     kept: List[str] = []
     for sentence in sentences:
         candidate = "".join(kept) + sentence
-        if _wrapped_lines(candidate, max_chars) > available_lines:
+        if _wrapped_visible_lines(candidate, max_chars) > available_lines:
             break
         kept.append(sentence)
-    return "".join(kept), "".join(sentences[len(kept):])
+    offset = len("".join(kept))
+    return _slice_runs(runs, 0, offset), _slice_runs(runs, offset, len(visible))
+
+def _split_dialogue(element: Element, available_lines: int) -> Tuple[str, str]:
+    """Split dialogue text at a sentence boundary that fits available lines."""
+    pre_runs, post_runs = _split_dialogue_runs(element, available_lines)
+    if not pre_runs:
+        return "", element.text
+    post = _serialize_fragment(post_runs) if post_runs else ""
+    return _serialize_fragment(pre_runs), post
 
 
 def paginate(elements: List[Element]) -> List[List[Element]]:
@@ -588,15 +736,24 @@ def paginate(elements: List[Element]) -> List[List[Element]]:
                             remaining_lines -= _height(block[k]) // LINE_HEIGHT
                             k += 1
                         if k < len(block) and remaining_lines >= 2:
-                            pre, post = _split_dialogue(block[k], remaining_lines - 1)
-                            if pre:
-                                page.append(Element("Dialogue", pre))
+                            pre_runs, post_runs = _split_dialogue_runs(
+                                block[k], remaining_lines - 1)
+                            if pre_runs:
+                                pre = Element("Dialogue",
+                                              _serialize_fragment(pre_runs))
+                                pre._runs = pre_runs
+                                page.append(pre)
                                 page.append(Element("Character", "(MORE)"))
                                 close_page()
                                 cont = Element("Character", block[0].text + " (CONT'D)")
                                 page.append(cont)
-                                page.append(Element("Dialogue", post))
-                                y = _height(cont) + _height(page[-1])
+                                post = Element("Dialogue",
+                                               _serialize_fragment(post_runs)
+                                               if post_runs else "")
+                                if post_runs:
+                                    post._runs = post_runs
+                                page.append(post)
+                                y = _height(cont) + _height(post)
                                 for rest in block[k + 1:]:
                                     page.append(rest)
                                     y += _height(rest)
@@ -827,10 +984,9 @@ def visible_text(text: str) -> str:
     return "".join(run.text for run in inline_runs(text))
 
 
-def inline(text: str) -> str:
-    """Convert inline Fountain styling to HTML."""
+def _runs_html(runs: List[InlineRun]) -> str:
     out: List[str] = []
-    for run in inline_runs(text):
+    for run in runs:
         piece = html.escape(run.text, quote=False)
         if run.underline:
             piece = "<u>" + piece + "</u>"
@@ -841,23 +997,30 @@ def inline(text: str) -> str:
         out.append(piece)
     return "".join(out)
 
+def inline(text: str) -> str:
+    """Convert inline Fountain styling to HTML."""
+    return _runs_html(inline_runs(text))
+
 
 def _class_for(element_type: str) -> str:
     return element_type.lower().replace(" ", "-")
 
 
 def _element_html(element: Element) -> str:
-    text = element.text
-    if element.type == "Character":
-        text = re.sub(r"^@", "", text)
-    elif element.type == "Scene Heading":
-        text = re.sub(r"^\.", "", text)
-    elif element.type == "Lyrics":
-        text = re.sub(r"^~", "", text)
-    elif element.type == "Action":
-        text = re.sub(r"^!", "", text)
-
-    body = inline(text).replace("\n", "<br>")
+    if element._runs is not None:
+        body = _runs_html(element._runs)
+    else:
+        text = element.text
+        if element.type == "Character":
+            text = re.sub(r"^@", "", text)
+        elif element.type == "Scene Heading":
+            text = re.sub(r"^\.", "", text)
+        elif element.type == "Lyrics":
+            text = re.sub(r"^~", "", text)
+        elif element.type == "Action":
+            text = re.sub(r"^!", "", text)
+        body = inline(text)
+    body = body.replace("\n", "<br>")
     cls = _class_for(element.type)
     if element.centered:
         cls += " center"
@@ -977,9 +1140,10 @@ def analyse(script: Script, pages: Optional[List[List[Element]]] = None) -> dict
                 item["depth"] = max(1, min(el.section_depth or 1, 4))
             outline.append(item)
         if el.type == "Scene Heading":
-            m = SLUG_RE.match(el.text)
+            heading = visible_text(el.text).strip()
+            m = SLUG_RE.match(heading)
             prefix = m.group(1) if m else ""
-            rest = m.group(2) if m else el.text
+            rest = m.group(2) if m else heading
             location = rest
             if " - " in rest:
                 location = rest.split(" - ", 1)[0]
@@ -990,7 +1154,7 @@ def analyse(script: Script, pages: Optional[List[List[Element]]] = None) -> dict
             norm_loc = re.sub(r"\s+", " ", location).strip()
             scenes.append({
                 "number": el.scene_number,
-                "heading": el.text,
+                "heading": heading,
                 "prefix": prefix.upper(),
                 "location": norm_loc,
                 "time": time_of_day.upper(),
@@ -1002,14 +1166,14 @@ def analyse(script: Script, pages: Optional[List[List[Element]]] = None) -> dict
                     "severity": "warning",
                     "code": "slug-format",
                     "line": el.line,
-                    "message": "Scene heading does not start with INT/EXT/EST: %s" % el.text,
+                    "message": "Scene heading does not start with INT/EXT/EST: %s" % heading,
                 })
             if not time_of_day:
                 findings.append({
                     "severity": "info",
                     "code": "slug-time",
                     "line": el.line,
-                    "message": "Scene heading has no time of day: %s" % el.text,
+                    "message": "Scene heading has no time of day: %s" % heading,
                 })
             if norm_loc:
                 key = norm_loc.upper()
@@ -1024,7 +1188,7 @@ def analyse(script: Script, pages: Optional[List[List[Element]]] = None) -> dict
                 else:
                     locations[key] = norm_loc
         elif el.type == "Character":
-            name = _clean_character(el.text)
+            name = _clean_character(visible_text(el.text))
             if name:
                 characters[name] = characters.get(name, 0) + 1
         elif el.type == "Dialogue":
