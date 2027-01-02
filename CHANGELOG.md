@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- LQ-08 inline tokenizer and HTML/FDX parity: `inline_runs()` is the canonical
+  inline tokenizer with `visible_text()` and the `inline()` HTML adapter; HTML
+  and FDX render from the same runs, including title pages. Pagination measures
+  visible text and dialogue splits preserve style runs; `analyse()` reads scene
+  headings and character cues as visible text. See
+  `docs/fountain-support.md` and `docs/export.md`.
 - LQ-04A: verify the merged LQ-04 baseline on `main` (`2cd381e`), including
   the successful 8-job main CI run, the 128-test suite with mandatory browser
   tests, Python/JavaScript checks, LQ-03 filesystem security regression

@@ -117,7 +117,7 @@ python3 -m pip install -r .github/requirements-ci.txt
 python3 -m playwright install --with-deps chromium
 ```
 
-134 tests cover the parser (against the reference implementation's fixtures),
+247 tests cover the parser (against the reference implementation's fixtures),
 pagination, HTML rendering, FDX export, outline extraction, note storage and
 path safety, filesystem boundary/TOCTOU hardening, Notes autosave/recovery and
 screenplay autosave/storage reliability in a real browser, project storage, the
@@ -151,8 +151,8 @@ across every platform.
 
 ## Docs
 
-- [`docs/fountain-support.md`](docs/fountain-support.md) — syntax supported
-- [`docs/export.md`](docs/export.md) — export formats and pagination rules
+- [`docs/fountain-support.md`](docs/fountain-support.md) — syntax supported, inline tokenizer, pagination and analysis
+- [`docs/export.md`](docs/export.md) — HTML/FDX rendering and export formats
 - [`DESIGN.md`](DESIGN.md) — product and UI design decisions
 - [`BRAND_GUIDELINES.md`](BRAND_GUIDELINES.md) — logo, color, icon, and usage
   rules
