@@ -642,15 +642,6 @@ def paginate(elements: List[Element]) -> List[List[Element]]:
 # Inline styling and HTML rendering (mirrors FNHTMLScript.m)
 # ---------------------------------------------------------------------------
 
-_BOLD_ITALIC_UNDERLINE = re.compile(r"(_\*{3}|\*{3}_)([^<>]+)(_\*{3}|\*{3}_)")
-_BOLD_ITALIC = re.compile(r"(\*{3})([^<>]+)(\*{3})")
-_BOLD_UNDERLINE = re.compile(r"(_\*{2}|\*{2}_)([^<>]+)(_\*{2}|\*{2}_)")
-_ITALIC_UNDERLINE = re.compile(r"(_\*{1}|\*{1}_)([^<>]+)(_\*{1}|\*{1}_)")
-_BOLD = re.compile(r"(\*{2})([^<>]+)(\*{2})")
-_ITALIC = re.compile(r"(?<!\\)(\*{1})([^<>]+)(\*{1})")
-_UNDERLINE = re.compile(r"(_)([^<>_]+)(_)")
-_INLINE_NOTE = re.compile(r"\[{2}(.*?)\]{2}")
-
 _STYLE_BOLD = 1
 _STYLE_ITALIC = 2
 _STYLE_UNDERLINE = 4
@@ -838,16 +829,17 @@ def visible_text(text: str) -> str:
 
 def inline(text: str) -> str:
     """Convert inline Fountain styling to HTML."""
-    out = html.escape(text, quote=False)
-    out = _INLINE_NOTE.sub("", out)
-    out = _BOLD_ITALIC_UNDERLINE.sub(r"<strong><em><u>\2</u></em></strong>", out)
-    out = _BOLD_ITALIC.sub(r"<strong><em>\2</em></strong>", out)
-    out = _BOLD_UNDERLINE.sub(r"<strong><u>\2</u></strong>", out)
-    out = _ITALIC_UNDERLINE.sub(r"<em><u>\2</u></em>", out)
-    out = _BOLD.sub(r"<strong>\2</strong>", out)
-    out = _ITALIC.sub(r"<em>\2</em>", out)
-    out = _UNDERLINE.sub(r"<u>\2</u>", out)
-    return out
+    out: List[str] = []
+    for run in inline_runs(text):
+        piece = html.escape(run.text, quote=False)
+        if run.underline:
+            piece = "<u>" + piece + "</u>"
+        if run.italic:
+            piece = "<em>" + piece + "</em>"
+        if run.bold:
+            piece = "<strong>" + piece + "</strong>"
+        out.append(piece)
+    return "".join(out)
 
 
 def _class_for(element_type: str) -> str:
