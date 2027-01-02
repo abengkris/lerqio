@@ -877,20 +877,20 @@ def render_title_page(title_page: Dict[str, List[str]]) -> str:
     parts = ["<div id='script-title'>"]
     title = title_page.get("title") or ["Untitled"]
     parts.append("<p class='title'>%s</p>" % "<br>".join(
-        html.escape(v) for v in title))
+        inline(v) for v in title))
     credit = title_page.get("credit")
     authors = title_page.get("authors")
     if credit or authors:
         credit_values = credit or ["written by"]
         parts.append("<p class='credit'>%s</p>" % "<br>".join(
-            html.escape(v) for v in credit_values))
+            inline(v) for v in credit_values))
         parts.append("<p class='authors'>%s</p>" % "<br>".join(
-            html.escape(v) for v in (authors or ["Anonymous"])))
+            inline(v) for v in (authors or ["Anonymous"])))
     for key, cls in (("source", "source"), ("draft date", "draft-date"),
                      ("contact", "contact"), ("notes", "notes")):
         if key in title_page:
             parts.append("<p class='%s'>%s</p>" % (cls, "<br>".join(
-                html.escape(v) for v in title_page[key])))
+                inline(v) for v in title_page[key])))
     parts.append("</div>")
     return "".join(parts)
 

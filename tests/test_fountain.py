@@ -1103,5 +1103,85 @@ class Lq07RobustnessTests(unittest.TestCase):
                          [f["code"] for f in findings])
 
 
+class TitlePageInlineTests(unittest.TestCase):
+    def test_plain_value(self):
+        out = fountain.render_title_page({"title": ["Plain Title"]})
+        self.assertEqual(
+            out, "<div id='script-title'><p class='title'>Plain Title</p></div>")
+
+    def test_basic_styles(self):
+        out = fountain.render_title_page(
+            {"title": ["**Bold** *Italic* _Under_"]})
+        self.assertIn("<strong>Bold</strong>", out)
+        self.assertIn("<em>Italic</em>", out)
+        self.assertIn("<u>Under</u>", out)
+
+    def test_combined_style_nesting(self):
+        out = fountain.render_title_page({"title": ["***All***"]})
+        self.assertIn("<strong><em>All</em></strong>", out)
+
+    def test_nested_and_multiple_spans(self):
+        out = fountain.render_title_page(
+            {"authors": ["**bold *bi* bold** then *it*"]})
+        self.assertIn("<strong>bold </strong>", out)
+        self.assertIn("<strong><em>bi</em></strong>", out)
+        self.assertIn("<strong> bold</strong>", out)
+        self.assertIn("<em>it</em>", out)
+
+    def test_html_sensitive_escaping(self):
+        out = fountain.render_title_page({"title": ['A & B <tag> "q"']})
+        self.assertIn("A &amp; B &lt;tag&gt;", out)
+        self.assertIn('"q"', out)
+        self.assertNotIn("<tag>", out)
+
+    def test_escaped_delimiters_literal(self):
+        out = fountain.render_title_page(
+            {"title": [r"\*literal\* \_under\_"]})
+        self.assertIn("*literal* _under_", out)
+        self.assertNotIn("<em>", out)
+        self.assertNotIn("<u>", out)
+
+    def test_notes_and_boneyards_hidden(self):
+        out = fountain.render_title_page(
+            {"title": ["Before [[note]] after /* boneyard */ end"]})
+        self.assertNotIn("note", out)
+        self.assertNotIn("boneyard", out)
+        self.assertIn("Before  after  end", out)
+
+    def test_multiline_note_hidden(self):
+        out = fountain.render_title_page({"title": ["A [[multi\nline]] B"]})
+        self.assertNotIn("multi", out)
+        self.assertNotIn("line", out)
+        self.assertIn("A  B", out)
+
+    def test_empty_after_hidden(self):
+        out = fountain.render_title_page({"title": ["[[only note]]"]})
+        self.assertEqual(
+            out, "<div id='script-title'><p class='title'></p></div>")
+
+    def test_repeated_spaces_preserved(self):
+        out = fountain.render_title_page({"title": ["A  B   C"]})
+        self.assertIn("A  B   C", out)
+
+    def test_field_structure_and_order(self):
+        tp = {"title": ["T"], "credit": ["C"], "authors": ["A"],
+              "source": ["S"], "draft date": ["D"], "contact": ["K"],
+              "notes": ["N"]}
+        out = fountain.render_title_page(tp)
+        order = ["class='title'", "class='credit'", "class='authors'",
+                 "class='source'", "class='draft-date'", "class='contact'",
+                 "class='notes'"]
+        positions = [out.index(token) for token in order]
+        self.assertEqual(positions, sorted(positions))
+        self.assertTrue(out.startswith("<div id='script-title'>"))
+        self.assertTrue(out.endswith("</div>"))
+
+    def test_markup_in_one_field_leaves_others_plain(self):
+        out = fountain.render_title_page(
+            {"title": ["**T**"], "authors": ["A"]})
+        self.assertIn("<p class='title'><strong>T</strong></p>", out)
+        self.assertIn("<p class='authors'>A</p>", out)
+
+
 if __name__ == "__main__":
     unittest.main()

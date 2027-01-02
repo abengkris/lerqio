@@ -145,7 +145,7 @@ def _title_page(title_page: dict) -> List[str]:
     for key, fdx_type in TITLE_PAGE_FIELDS:
         for value in title_page.get(key, []):
             out.append("      <Paragraph Type=%s>" % quoteattr(fdx_type))
-            out.append("        <Text>%s</Text>" % escape(value))
+            out.extend(_text_nodes(value, "        "))
             out.append("      </Paragraph>")
     out.append("    </Content>")
     out.append("  </TitlePage>")
